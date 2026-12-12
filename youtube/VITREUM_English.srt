@@ -1,0 +1,287 @@
+1
+00:00:00,446 --> 00:00:02,766
+I sliced a waterfall out of stained glass,
+
+2
+00:00:03,114 --> 00:00:05,903
+turned it ninety degrees, and quenched the fire.
+
+3
+00:00:06,263 --> 00:00:08,162
+Everything you're watching... started as these
+
+4
+00:00:08,162 --> 00:00:09,304
+grey boxes.
+
+5
+00:00:10,717 --> 00:00:11,631
+This is VITREUM
+
+6
+00:00:12,063 --> 00:00:15,465
+cut stained glass rotate solder with gold or
+
+7
+00:00:15,477 --> 00:00:16,018
+shatter
+
+8
+00:00:16,450 --> 00:00:17,857
+Three AIs split the build
+
+9
+00:00:18,277 --> 00:00:22,003
+Claude Fable 5.2 led game design six levels
+
+10
+00:00:22,147 --> 00:00:22,736
+and feel
+
+11
+00:00:23,205 --> 00:00:27,616
+GPT-6.3 Astra engineered the 60Hz physics live
+
+12
+00:00:27,616 --> 00:00:28,818
+Tone.js audio
+
+13
+00:00:29,239 --> 00:00:30,958
+and 1080p60 capture
+
+14
+00:00:31,414 --> 00:00:34,924
+Gemini 4 Carbon directed custom GLSL shaders
+
+15
+00:00:35,152 --> 00:00:36,138
+and VFX
+
+16
+00:00:37,465 --> 00:00:40,782
+First came the blueprint. Claude Fable 5.2
+
+17
+00:00:40,879 --> 00:00:43,150
+architected a forty-eight-by-twenty-seven
+
+18
+00:00:43,343 --> 00:00:46,395
+stained-glass grid and six handcrafted levels.
+
+19
+00:00:46,792 --> 00:00:51,227
+GPT-6.3 Astra built the deterministic 60Hz
+
+20
+00:00:51,311 --> 00:00:54,136
+glass-cutting and local-gravity engine on bare
+
+21
+00:00:54,136 --> 00:00:57,766
+grey boxes. In Chapter One, a rotated waterfall
+
+22
+00:00:57,778 --> 00:01:00,903
+quenches fire and lava to fill the Golden
+
+23
+00:01:00,903 --> 00:01:03,727
+Chalice. The loop worked... now it needed depth.
+
+24
+00:01:05,084 --> 00:01:07,812
+Next five laws locked into the deterministic
+
+25
+00:01:07,812 --> 00:01:11,202
+replay engine Rotate a Ruby Sentinel one
+
+26
+00:01:11,394 --> 00:01:14,207
+eighty to blast its own lock and reflect
+
+27
+00:01:14,219 --> 00:01:17,752
+beams off forty-five-degree prisms Stack dual
+
+28
+00:01:17,752 --> 00:01:20,601
+crystal lenses to forge a Golden Prism Laser
+
+29
+00:01:20,793 --> 00:01:24,123
+that melts an ice dam And the 0.08×
+
+30
+00:01:24,243 --> 00:01:27,284
+Amber Glass Time-Trap cut an unexploded bomb
+
+31
+00:01:27,560 --> 00:01:30,986
+and its fuse dies slice at detonation carry
+
+32
+00:01:30,986 --> 00:01:33,197
+the frozen fireball and shatter it over the
+
+33
+00:01:33,209 --> 00:01:35,998
+safe in thirty-two Voronoi shards It played
+
+34
+00:01:35,998 --> 00:01:37,380
+great yet looked flat
+
+35
+00:01:38,913 --> 00:01:42,086
+Then Gemini 4 Carbon stepped in with custom
+
+36
+00:01:42,218 --> 00:01:46,545
+GLSL shaders Same scene same deterministic
+
+37
+00:01:46,557 --> 00:01:47,098
+replay
+
+38
+00:01:47,519 --> 00:01:49,586
+only light and glass changed
+
+39
+00:01:52,537 --> 00:01:55,554
+Venetian stained glass, molten Kintsugi gold
+
+40
+00:01:55,554 --> 00:01:58,847
+seams, amber time-traps, solar prisms, and
+
+41
+00:01:58,859 --> 00:02:01,876
+thirty-two Voronoi shards on impact. Overnight,
+
+42
+00:02:01,888 --> 00:02:03,535
+grey blocks became living art...
+
+43
+00:02:04,100 --> 00:02:06,191
+missing only one soul: sound.
+
+44
+00:02:07,608 --> 00:02:09,327
+Half of glass is what you hear.
+
+45
+00:02:09,784 --> 00:02:12,031
+First, watch this shatter in silence.
+
+46
+00:02:17,552 --> 00:02:21,783
+Now hear GPT-6.3 Astra's live Tone.js
+
+47
+00:02:21,783 --> 00:02:22,817
+procedural audio
+
+48
+00:02:23,333 --> 00:02:26,987
+zero audio files pure code synthesizing glass
+
+49
+00:02:27,192 --> 00:02:28,598
+water and pipe organ
+
+50
+00:02:34,536 --> 00:02:35,966
+Add Claude Fable 5.
+
+51
+00:02:35,966 --> 00:02:39,548
+2's 50ms three-tick cut hit-stop and camera
+
+52
+00:02:39,560 --> 00:02:42,216
+shake and every slice hits with weight
+
+53
+00:02:44,084 --> 00:02:46,812
+Every law collides in Chapter Six the
+
+54
+00:02:46,812 --> 00:02:49,288
+three-phase Cathedral Guardian The Glass
+
+55
+00:02:49,288 --> 00:02:49,745
+Sovereign
+
+56
+00:02:50,178 --> 00:02:50,875
+Phase one
+
+57
+00:02:51,356 --> 00:02:54,000
+turn a forty-five-degree prism to bounce its
+
+58
+00:02:54,000 --> 00:02:55,815
+ruby beam into its shield
+
+59
+00:02:56,248 --> 00:02:59,096
+Phase two stack dual crystal lenses to crack
+
+60
+00:02:59,096 --> 00:03:01,043
+its heart with the Golden Prism Laser
+
+61
+00:03:01,476 --> 00:03:02,221
+Phase three
+
+62
+00:03:02,690 --> 00:03:05,394
+slice its exploding mega-bomb inside the amber
+
+63
+00:03:05,394 --> 00:03:08,303
+trap carry the fireball above its crown and
+
+64
+00:03:08,303 --> 00:03:10,623
+shatter it in thirty-two Voronoi shards
+
+65
+00:03:15,060 --> 00:03:17,620
+Grey boxes, reborn as a cathedral.
+
+66
+00:03:19,613 --> 00:03:23,207
+Zero stock art. Zero audio files. Claude Fable
+
+67
+00:03:23,219 --> 00:03:28,255
+5.2 on design and feel, GPT-6.3 Astra on
+
+68
+00:03:28,255 --> 00:03:29,457
+60Hz engineering,
+
+69
+00:03:29,878 --> 00:03:31,116
+Tone.js audio,
+
+70
+00:03:31,536 --> 00:03:36,019
+and 1080p60 capture, Gemini 4 Carbon on GLSL
+
+71
+00:03:36,031 --> 00:03:39,409
+glass and VFX. Which phase surprised you most?
+
+72
+00:03:39,793 --> 00:03:41,608
+Tell me below, and see you next build.

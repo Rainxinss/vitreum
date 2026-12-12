@@ -1,0 +1,13 @@
+node_modules/
+dist/
+tmp/
+milestones/
+youtube/*.mp4
+youtube/*.wav
+youtube/*.mp3
+youtube/narration/
+youtube/verify/
+youtube/overlays/
+youtube/thumb_*.png
+*.log
+.DS_Store

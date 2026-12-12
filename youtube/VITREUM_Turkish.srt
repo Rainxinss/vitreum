@@ -1,0 +1,275 @@
+1
+00:00:00,447 --> 00:00:03,301
+Vitraydan bir şelaleyi kestim, doksan derece
+
+2
+00:00:03,301 --> 00:00:04,893
+çevirdim ve ateşi söndürdüm.
+
+3
+00:00:05,975 --> 00:00:08,770
+İzlediğin her şey… bu gri kutularla başladı.
+
+4
+00:00:10,730 --> 00:00:13,808
+Bu VITREUM vitrayı kes çevir altınla lehimle
+
+5
+00:00:13,808 --> 00:00:14,516
+ya da parçala
+
+6
+00:00:15,598 --> 00:00:19,206
+Üç yapay zekâ işi paylaştı Claude Fable 5.2
+
+7
+00:00:19,206 --> 00:00:21,683
+oyun tasarımını altı bölümü ve oyun hissini
+
+8
+00:00:21,683 --> 00:00:25,727
+yönetti GPT-6.3 Astra 60Hz fiziği canlı
+
+9
+00:00:25,727 --> 00:00:29,159
+Tone.js sesini ve 1080p60 yakalamayı kodladı
+
+10
+00:00:29,383 --> 00:00:32,767
+Gemini 4 Carbon özel GLSL shader ve VFX'i
+
+11
+00:00:32,779 --> 00:00:33,133
+kurdu
+
+12
+00:00:37,430 --> 00:00:38,763
+Önce mimari geldi.
+
+13
+00:00:39,833 --> 00:00:42,970
+Claude Fable 5.2 kırk sekize yirmi yedi vitray
+
+14
+00:00:42,970 --> 00:00:44,998
+ızgarasını ve altı bölümü tasarladı.
+
+15
+00:00:46,107 --> 00:00:49,125
+GPT-6.3 Astra gri kutular üstünde
+
+16
+00:00:49,125 --> 00:00:51,661
+deterministik 60Hz cam kesme ve yerel
+
+17
+00:00:51,661 --> 00:00:52,875
+yerçekimi motorunu kurdu.
+
+18
+00:00:53,996 --> 00:00:56,684
+Birinci bölümde dönen şelale lavı ve alevi
+
+19
+00:00:56,684 --> 00:00:58,371
+söndürüp Altın Kadeh'i dolduruyor.
+
+20
+00:00:59,503 --> 00:01:02,109
+Döngü çalıştı… şimdi derinlik gerekiyordu.
+
+21
+00:01:05,097 --> 00:01:07,668
+Sonra beş yasa deterministik tekrar motorunda
+
+22
+00:01:07,668 --> 00:01:08,269
+canlandı
+
+23
+00:01:09,363 --> 00:01:11,804
+Yakut nöbetçiyi yüz seksen derece çevirip
+
+24
+00:01:11,816 --> 00:01:14,233
+kilidi vur kırk beş derece prizmalarla ışın
+
+25
+00:01:14,233 --> 00:01:14,693
+yansıt
+
+26
+00:01:15,802 --> 00:01:18,290
+Çift kristal merceği güneş ışınında çakıştırıp
+
+27
+00:01:18,396 --> 00:01:20,601
+buz barajını eriten Altın Prizma Lazeri'ni
+
+28
+00:01:20,601 --> 00:01:21,073
+ateşle
+
+29
+00:01:22,193 --> 00:01:26,132
+Ve 0.08× Kehribar Cam Zaman Hapsi patlamamış
+
+30
+00:01:26,132 --> 00:01:28,679
+bombayı kesersen fitil söner tam patlama
+
+31
+00:01:28,679 --> 00:01:31,391
+anında kes donmuş alev topunu taşı ve kasada
+
+32
+00:01:31,392 --> 00:01:33,160
+otuz iki Voronoi kırığıyla parçala
+
+33
+00:01:34,245 --> 00:01:36,745
+Oynanış oturdu ama dünya hâlâ düzdü
+
+34
+00:01:38,914 --> 00:01:41,744
+Ardından Gemini 4 Carbon özel GLSL
+
+35
+00:01:41,744 --> 00:01:43,112
+shader'larla devreye girdi
+
+36
+00:01:44,206 --> 00:01:47,308
+Aynı sahne aynı tekrar değişen tek şey ışığın
+
+37
+00:01:47,308 --> 00:01:47,909
+matematiği
+
+38
+00:01:52,550 --> 00:01:54,909
+Venedik vitrayı, erimiş Kintsugi altın
+
+39
+00:01:54,909 --> 00:01:57,444
+dikişleri, kehribar zaman hapsi, güneş
+
+40
+00:01:57,444 --> 00:01:59,767
+prizmaları ve darbede dağılan otuz iki Voronoi
+
+41
+00:01:59,767 --> 00:02:00,109
+kırığı.
+
+42
+00:02:01,203 --> 00:02:03,915
+Gri kutular sanat eserine dönüştü… tek eksik
+
+43
+00:02:03,915 --> 00:02:04,352
+sesti.
+
+44
+00:02:07,597 --> 00:02:09,838
+Camı hissettiren şeyin yarısı sestir.
+
+45
+00:02:10,920 --> 00:02:12,854
+Önce bunu tamamen sessiz izle.
+
+46
+00:02:17,553 --> 00:02:21,044
+Şimdi GPT-6.3 Astra'nın canlı Tone.js
+
+47
+00:02:21,044 --> 00:02:24,180
+prosedürel sesini dinle sıfır ses dosyası cam
+
+48
+00:02:24,322 --> 00:02:26,669
+su ve katedral orgu anında kodla üretiliyor
+
+49
+00:02:34,549 --> 00:02:38,228
+Claude Fable 5.2'nin 50ms üç tick kesim
+
+50
+00:02:38,228 --> 00:02:40,681
+hit-stop'u ve kamera sarsıntısıyla her kesik
+
+51
+00:02:40,693 --> 00:02:41,955
+gerçek ağırlık kazanıyor.
+
+52
+00:02:44,097 --> 00:02:46,739
+Tüm yasalar altıncı bölümde birleşiyor üç
+
+53
+00:02:46,762 --> 00:02:49,321
+fazlı Katedral Muhafızı The Glass Sovereign
+
+54
+00:02:50,368 --> 00:02:53,175
+Birinci faz kırk beş derece prizmayla kendi
+
+55
+00:02:53,175 --> 00:02:54,731
+yakut ışınını kalkanına yansıt
+
+56
+00:02:55,840 --> 00:02:58,835
+İkinci faz çift kristal mercekle Altın Prizma
+
+57
+00:02:58,835 --> 00:03:00,085
+Lazeri'ni kalbine sapla
+
+58
+00:03:01,170 --> 00:03:03,811
+Üçüncü faz patlayan dev bombayı kehribar
+
+59
+00:03:03,811 --> 00:03:06,252
+hapsinde tam anında kes alev topunu tacına
+
+60
+00:03:06,252 --> 00:03:08,446
+taşı ve otuz iki Voronoi kırığıyla parçala
+
+61
+00:03:15,073 --> 00:03:17,455
+Gri kutulardan parçalanan bir katedrale.
+
+62
+00:03:19,614 --> 00:03:20,793
+Hazır görsel yok.
+
+63
+00:03:21,864 --> 00:03:23,350
+Hazır ses dosyası yok.
+
+64
+00:03:24,399 --> 00:03:26,675
+Tasarımda Claude Fable 5.2,
+
+65
+00:03:26,828 --> 00:03:30,920
+60Hz motor, Tone.js ses ve 1080p60 yakalamada
+
+66
+00:03:30,932 --> 00:03:35,543
+GPT-6.3 Astra, GLSL vitray ve VFX'te Gemini 4
+
+67
+00:03:35,543 --> 00:03:35,967
+Carbon.
+
+68
+00:03:37,076 --> 00:03:38,833
+En çok hangi aşama şaşırttı?
+
+69
+00:03:39,906 --> 00:03:42,453
+Yorumlara yaz, sonraki deneyde görüşürüz.
