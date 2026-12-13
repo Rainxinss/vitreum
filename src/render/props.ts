@@ -1,41 +1,8 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CELL, Mat, type Dir } from '../sim/types.ts';
-import {
-  PALETTE,
-  PALETTE_HEX,
-  VITREUM_SWATCHES,
-  type VisualPhase,
-  getVisualPhase,
-  resolveColor,
-} from './palette.ts';
-import {
-  type AmberExplosionUniforms,
-  type GlassShardUniforms,
-  type KintsugiSeamUniforms,
-  type LavaHazardUniforms,
-  type SolarBeamUniforms,
-  type TypedShaderMaterial,
-  type WaterStreamUniforms,
-  createAmberExplosionMaterial,
-  createGlassShardMaterial,
-  createKintsugiSeamMaterial,
-  createLavaHazardMaterial,
-  createSolarBeamMaterial,
-  createWaterStreamMaterial,
-  syncVitreumMaterials,
-} from './shaders.ts';
-
-/**
- * VITREUM 2.5D Procedural Venetian Art Nouveau Workshop Scene Props
- *
- * Design Pillars:
- * - Zero generic flat boxes: every interactive object is crafted from Lathe, Extrude, Bevel,
- *   Cabochon, and Gothic-Art Nouveau filigree silhouettes recognizable within 1 second.
- * - Full `setVisualPhase(phase)` support:
- *     * 'greybox': crisp technical drafting box + wireframe + cached monospace label & state gauge.
- *     * 'mechanics' / 'shaders' / 'final': authentic Murano blown glass, dark iron lead cames,
- *       patinated Venetian bronze, and molten 24k Kintsugi gold.
- */
+import { PALETTE, PALETTE_HEX, VITREUM_SWATCHES, type VisualPhase, getVisualPhase } from './palette.ts';
+import { createWaterStreamMaterial, syncVitreumMaterials } from './shaders.ts';
 
 export interface BasePropGroup extends THREE.Group {
   readonly group: this;
@@ -153,584 +120,417 @@ export interface BossProp extends BasePropGroup {
   ): void;
 }
 
-/** Reference world center `(x, y)` in Level 6 aligning all Boss sub-parts pixel-for-pixel. */
+/** Level 6 uses screen coordinates; the local relief is Y-up. */
 export const BOSS_LEVEL6_ANCHOR = { x: 975, y: 325 } as const;
 
-// ---------------------------------------------------------------------------
-// Shared Procedural Metal / Lead Materials & Greybox Technical Label Cache
-// ---------------------------------------------------------------------------
+const clamp01 = (v: number) => Number.isFinite(v) ? THREE.MathUtils.clamp(v, 0, 1) : 0;
+const TAU = Math.PI * 2;
+const sides = [-1, 1] as const;
+const spectrum = VITREUM_SWATCHES.prism.dispersionColors;
+type XY = [number, number];
+type XYZ = [number, number, number];
+type Surface = THREE.MeshPhysicalMaterial;
 
-const clamp01 = (v: number): number => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+function dirToAngleRad(dir: Dir, yDown = false): number {
+  return (((dir % 4) + 4) % 4) * Math.PI * (yDown ? 0.5 : -0.5);
+}
 
-const labelTextureCache = new Map<string, THREE.Texture>();
+function group(parent: THREE.Group, name: string, x = 0, y = 0, z = 0) {
+  const node = new THREE.Group();
+  node.name = name;
+  node.position.set(x, y, z);
+  parent.add(node);
+  return node;
+}
 
-function getGreyboxLabelTexture(label: string): THREE.Texture | null {
-  const cached = labelTextureCache.get(label);
-  if (cached) return cached;
+function mesh<G extends THREE.BufferGeometry, M extends THREE.Material>(
+  parent: THREE.Group, geo: G, mat: M, x = 0, y = 0, z = 0,
+) {
+  const node = new THREE.Mesh(geo, mat);
+  node.position.set(x, y, z);
+  parent.add(node);
+  return node;
+}
 
-  if (typeof document === 'undefined') {
-    return null;
+// Bake only rigid siblings. Animated pivots, separately sorted glass and moving
+// pieces are added outside the batch. Each input owns its geometry.
+function bake(parent: THREE.Group) {
+  const sets = new Map<THREE.Material, THREE.Mesh[]>();
+  for (const part of parent.children) {
+    if (!(part instanceof THREE.Mesh) || part.material.transparent) continue;
+    const list = sets.get(part.material) ?? [];
+    list.push(part);
+    sets.set(part.material, list);
   }
+  for (const [mat, list] of sets) {
+    if (list.length < 2) continue;
+    const geometries = list.map(part => {
+      part.updateMatrix();
+      const geo = part.geometry.applyMatrix4(part.matrix);
+      if (!geo.index) geo.setIndex(Array.from({ length: geo.attributes.position.count }, (_, i) => i));
+      if (part.matrix.determinant() < 0) {
+        const idx = geo.index!.array;
+        for (let i = 0; i < idx.length; i += 3) [idx[i], idx[i + 1]] = [idx[i + 1], idx[i]];
+      }
+      return geo;
+    });
+    const combined = mergeGeometries(geometries);
+    if (!combined) throw new Error(`Could not batch ${parent.name}/${mat.name}`);
+    mesh(parent, combined, mat);
+    for (const part of list) {
+      parent.remove(part);
+      part.geometry.dispose();
+    }
+  }
+}
 
+function outline(points: XY[]) {
+  return new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
+}
+
+function plate(parent: THREE.Group, mat: THREE.Material, path: THREE.Shape | XY[],
+  z: number, depth: number, bevel: number) {
+  const geo = new THREE.ExtrudeGeometry(Array.isArray(path) ? outline(path) : path, {
+    depth, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 8,
+  });
+  geo.computeVertexNormals();
+  return mesh(parent, geo, mat, 0, 0, z);
+}
+
+function lathe(parent: THREE.Group, mat: THREE.Material, profile: XY[], segments = 40) {
+  const geo = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments);
+  // LatheGeometry keeps the seam smooth by sharing the first and last normal.
+  return mesh(parent, geo, mat);
+}
+
+function ring(parent: THREE.Group, mat: THREE.Material, r: number, wire: number,
+  x: number, y: number, z: number, arc = TAU, segments = 40) {
+  return mesh(parent, new THREE.TorusGeometry(r, wire, 8, segments, arc), mat, x, y, z);
+}
+
+function bead(parent: THREE.Group, mat: THREE.Material, x: number, y: number, z: number,
+  rx: number, ry = rx, rz = rx) {
+  const node = mesh(parent, new THREE.SphereGeometry(1, 12, 8), mat, x, y, z);
+  node.scale.set(rx, ry, rz);
+  return node;
+}
+
+function gem(parent: THREE.Group, mat: THREE.Material, x: number, y: number, z: number,
+  rx: number, ry = rx, rz = rx * 0.7) {
+  const geo = new THREE.OctahedronGeometry(1);
+  geo.computeVertexNormals();
+  const node = mesh(parent, geo, mat, x, y, z);
+  node.scale.set(rx, ry, rz);
+  return node;
+}
+
+function cord(parent: THREE.Group, mat: THREE.Material, r: number, points: XYZ[], steps = 16) {
+  const path = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
+  return mesh(parent, new THREE.TubeGeometry(path, steps, r, 8), mat);
+}
+
+function gear(parent: THREE.Group, mat: THREE.Material, r: number, hole: number,
+  teeth: number, z: number, depth: number) {
+  const points: XY[] = [];
+  for (let i = 0; i < teeth; i++) {
+    for (const offset of [0, 0.15, 0.5, 0.65]) {
+      const a = (i + offset) * TAU / teeth;
+      const radius = offset === 0 || offset > 0.5 ? r * 0.84 : r;
+      points.push([Math.cos(a) * radius, Math.sin(a) * radius]);
+    }
+  }
+  const shape = outline(points);
+  const bore = new THREE.Path();
+  bore.absarc(0, 0, hole, 0, TAU, true);
+  shape.holes.push(bore);
+  return plate(parent, mat, shape, z, depth, r * 0.029);
+}
+
+// The folded ridge catches two different reflections even when viewed head-on.
+function feather(parent: THREE.Group, mat: THREE.Material, w: number, h: number,
+  bend: number, ridge: number, x: number, y: number, z: number, angle: number) {
+  const geo = new THREE.PlaneGeometry(1, 1, 4, 12);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const t = pos.getY(i) + 0.5, u = pos.getX(i) * 2;
+    const span = Math.pow(Math.sin(t * Math.PI), 0.78) * (1.2 - 0.5 * t) + 0.018;
+    pos.setXYZ(i, bend * t * t + u * w * span, h * t, ridge * span * (1 - Math.abs(u)));
+  }
+  const facets = geo.toNonIndexed();
+  geo.dispose();
+  facets.computeVertexNormals();
+  const leaf = mesh(parent, facets, mat, x, y, z);
+  leaf.rotation.z = angle;
+  return leaf;
+}
+
+function star(parent: THREE.Group, mat: THREE.Material, radius: number, rays: number, z: number) {
+  const points: XY[] = [];
+  for (let i = 0; i < 2 * rays; i++) {
+    const a = Math.PI * i / rays, r = radius * (i % 2 ? 0.24 : i % 4 ? 0.62 : 1);
+    points.push([Math.cos(a) * r, Math.sin(a) * r]);
+  }
+  return plate(parent, mat, points, z, 0.35, radius * 0.012);
+}
+
+const labelTextureCache = new Map<string, { texture: THREE.CanvasTexture; refs: number }>();
+
+function labelTexture(label: string) {
+  const cached = labelTextureCache.get(label);
+  if (cached) {
+    cached.refs++;
+    return cached.texture;
+  }
+  if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 64;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = 'rgba(24, 28, 36, 0.82)';
-  ctx.strokeStyle = PALETTE_HEX.greyboxWire;
-  ctx.lineWidth = 2.5;
+  ctx.fillStyle = 'rgba(24,28,36,0.9)';
   ctx.fillRect(4, 8, 248, 48);
+  ctx.strokeStyle = ctx.fillStyle = PALETTE_HEX.greyboxWire;
+  ctx.lineWidth = 2.5;
   ctx.strokeRect(4, 8, 248, 48);
-
-  ctx.fillStyle = PALETTE_HEX.greyboxWire;
-  ctx.font = '600 22px Inter, ui-monospace, SFMono-Regular, Consolas, monospace';
+  ctx.font = '600 30px Consolas, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, 128, 33, 232);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.needsUpdate = true;
-  labelTextureCache.set(label, tex);
-  return tex;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  labelTextureCache.set(label, { texture, refs: 1 });
+  return texture;
 }
 
-interface TechnicalBoxRig {
-  group: THREE.Group;
-  fillBar: THREE.Mesh;
-  wireMat: THREE.LineBasicMaterial;
-  plateMat: THREE.MeshBasicMaterial;
-  labelMesh: THREE.Mesh | null;
-}
-
-function buildGreyboxRig(
-  w: number,
-  h: number,
-  label: string,
-  accentColor: THREE.Color,
-  showDirTick = false,
-): TechnicalBoxRig {
-  const group = new THREE.Group();
-  group.name = `Greybox_${label}`;
-
-  const plateGeo = new THREE.PlaneGeometry(w, h);
-  const plateMat = new THREE.MeshBasicMaterial({
-    color: PALETTE.greyboxCanvas.clone().lerp(accentColor, 0.25),
-    transparent: true,
-    opacity: 0.92,
-    side: THREE.DoubleSide,
-  });
-  const plate = new THREE.Mesh(plateGeo, plateMat);
-  group.add(plate);
-
-  // Fill/state progress bar inside greybox technical frame
-  const barGeo = new THREE.PlaneGeometry(w - 6, h - 6);
-  const barMat = new THREE.MeshBasicMaterial({
-    color: accentColor,
-    transparent: true,
-    opacity: 0.45,
-    side: THREE.DoubleSide,
-  });
-  const fillBar = new THREE.Mesh(barGeo, barMat);
-  fillBar.position.z = 0.4;
-  fillBar.scale.set(1, 0.001, 1);
-  fillBar.visible = false;
-  group.add(fillBar);
-
-  // Crisp technical border + corner crosshairs
-  const hw = w * 0.5;
-  const hh = h * 0.5;
-  const verts: number[] = [
-    -hw, -hh, 0.8, hw, -hh, 0.8,
-    hw, -hh, 0.8, hw, hh, 0.8,
-    hw, hh, 0.8, -hw, hh, 0.8,
-    -hw, hh, 0.8, -hw, -hh, 0.8,
-    -hw * 0.35, 0, 0.8, hw * 0.35, 0, 0.8,
-    0, -hh * 0.35, 0.8, 0, hh * 0.35, 0.8,
+function greybox(parent: THREE.Group, w: number, h: number, label: string,
+  accent: THREE.Color, directional: boolean) {
+  const rig = group(parent, `Greybox_${label}`);
+  mesh(rig, new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({
+    color: PALETTE.greyboxCanvas.clone().lerp(accent, 0.25), transparent: true, opacity: 0.92,
+  }));
+  const bar = mesh(rig, new THREE.PlaneGeometry(w - 6, h - 6),
+    new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.45 }), 0, 0, 0.4);
+  bar.visible = false;
+  const x = w / 2, y = h / 2;
+  const lines = [
+    -x,-y,0.8, x,-y,0.8, x,-y,0.8, x,y,0.8, x,y,0.8, -x,y,0.8, -x,y,0.8, -x,-y,0.8,
+    -x*0.35,0,0.8, x*0.35,0,0.8, 0,-y*0.35,0.8, 0,y*0.35,0.8,
   ];
-  if (showDirTick) {
-    verts.push(0, 0, 0.9, hw * 0.96, 0, 0.9);
-    verts.push(hw * 0.65, hh * 0.24, 0.9, hw * 0.96, 0, 0.9);
-    verts.push(hw * 0.65, -hh * 0.24, 0.9, hw * 0.96, 0, 0.9);
+  if (directional) {
+    lines.push(0,0,0.9, x,0,0.9);
+    for (const d of sides) lines.push(x*0.6,d*y*0.3,0.9, x,0,0.9);
   }
+  const wire = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
+  rig.add(new THREE.LineSegments(wire, new THREE.LineBasicMaterial({ color: PALETTE.greyboxWire })));
+  const map = labelTexture(label);
+  if (map) {
+    const width = THREE.MathUtils.clamp(w * 0.94, 34, 130);
+    const text = mesh(rig, new THREE.PlaneGeometry(width, width / 4),
+      new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false }), 0, 0, 1.2);
+    text.renderOrder = 1;
+  }
+  return { group: rig, bar };
+}
 
-  const wireGeo = new THREE.BufferGeometry();
-  wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-  const wireMat = new THREE.LineBasicMaterial({
-    color: PALETTE.greyboxWire,
-    transparent: true,
-    opacity: 0.92,
+// The renderer compresses Z for the board's transparent layers. Undo that
+// compression for normal lighting only; leave projection and depth tests intact.
+function surface(name: string, color: THREE.ColorRepresentation, metalness: number,
+  roughness: number, glow: number, relief: THREE.IUniform<number>, opacity = 1) {
+  const mat = new THREE.MeshPhysicalMaterial({
+    name, color, metalness, roughness, emissive: color, emissiveIntensity: glow,
+    clearcoat: metalness > 0.5 ? 0.34 : 1, clearcoatRoughness: roughness * 0.55,
+    envMapIntensity: metalness > 0.5 ? 1.2 : 0.85, ior: 1.62,
+    transparent: opacity < 1, opacity, depthWrite: opacity === 1,
   });
-  const wire = new THREE.LineSegments(wireGeo, wireMat);
-  group.add(wire);
-
-  let labelMesh: THREE.Mesh | null = null;
-  const tex = getGreyboxLabelTexture(label);
-  if (tex) {
-    const lw = Math.min(Math.max(w * 0.94, 34), 130);
-    const lh = lw * 0.25;
-    const lGeo = new THREE.PlaneGeometry(lw, lh);
-    const lMat = new THREE.MeshBasicMaterial({
-      map: tex,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    labelMesh = new THREE.Mesh(lGeo, lMat);
-    labelMesh.position.set(0, 0, 1.2);
-    group.add(labelMesh);
-  }
-
-  return { group, fillBar, wireMat, plateMat, labelMesh };
-}
-
-/**
- * Unlit-safe 2.5D bevelled metallic material so props look sculpted & dimensional even without
- * Three.js scene lights (uses custom directional + rim shading directly in GLSL).
- */
-function createVenetianMetalMaterial(
-  baseColor: THREE.ColorRepresentation,
-  highlightColor: THREE.ColorRepresentation,
-  phase: VisualPhase,
-): THREE.ShaderMaterial {
-  const base = resolveColor(baseColor, PALETTE.urushiBronze);
-  const hi = resolveColor(highlightColor, PALETTE.kintsugiGold);
-  return new THREE.ShaderMaterial({
-    name: 'VitreumVenetianMetalMaterial',
-    uniforms: {
-      uTime: { value: 0 },
-      uPhase: { value: phase === 'greybox' ? 0 : phase === 'mechanics' ? 1 : phase === 'shaders' ? 2 : 3 },
-      uGreybox: { value: phase === 'greybox' ? 1 : 0 },
-      uBaseColor: { value: base },
-      uHighlightColor: { value: hi },
-      uShadowColor: { value: PALETTE.cathedralObsidian.clone() },
-      uFlash: { value: 0 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vNormal;
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        vec3 wn = mat3(modelMatrix) * normal;
-        float nl = length(wn);
-        vNormal = nl > 1e-5 ? wn / nl : vec3(0.0, 0.0, 1.0);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uPhase;
-      uniform float uGreybox;
-      uniform vec3 uBaseColor;
-      uniform vec3 uHighlightColor;
-      uniform vec3 uShadowColor;
-      uniform float uFlash;
-      varying vec3 vNormal;
-      varying vec2 vUv;
-      void main() {
-        vec3 N = normalize(vNormal);
-        vec3 L = normalize(vec3(-0.42, 0.78, 0.52));
-        vec3 V = vec3(0.0, 0.0, 1.0);
-        vec3 H = normalize(L + V);
-
-        float diff = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
-        float spec = pow(max(dot(N, H), 1e-4), 24.0);
-        float rim = pow(max(1.0 - abs(dot(N, V)), 1e-4), 2.1);
-
-        float richness = clamp(smoothstep(0.75, 1.95, uPhase) * (1.0 - uGreybox), 0.0, 1.0);
-        vec3 col = mix(uShadowColor * 0.85, uBaseColor, smoothstep(0.1, 0.75, diff));
-        col = mix(col, uHighlightColor, (spec * 0.75 + rim * 0.32) * richness + diff * 0.25);
-        col = mix(col, vec3(1.0, 0.96, 0.84), clamp(uFlash, 0.0, 1.0) * 0.75);
-
-        gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-    side: THREE.DoubleSide,
-  });
-}
-
-function createToothedGearShape(
-  outerR: number,
-  innerR: number,
-  holeR: number,
-  teeth: number,
-): THREE.Shape {
-  const shape = new THREE.Shape();
-  const step = (Math.PI * 2) / teeth;
-  for (let i = 0; i < teeth; i++) {
-    const a0 = i * step;
-    const a1 = a0 + step * 0.22;
-    const a2 = a0 + step * 0.5;
-    const a3 = a0 + step * 0.72;
-    const x0 = Math.cos(a0) * innerR;
-    const y0 = Math.sin(a0) * innerR;
-    if (i === 0) shape.moveTo(x0, y0);
-    else shape.lineTo(x0, y0);
-    shape.lineTo(Math.cos(a1) * outerR, Math.sin(a1) * outerR);
-    shape.lineTo(Math.cos(a2) * outerR, Math.sin(a2) * outerR);
-    shape.lineTo(Math.cos(a3) * innerR, Math.sin(a3) * innerR);
-  }
-  shape.closePath();
-
-  if (holeR > 0.5) {
-    const hole = new THREE.Path();
-    hole.absarc(0, 0, holeR, 0, Math.PI * 2, true);
-    shape.holes.push(hole);
-  }
-  return shape;
-}
-
-function dirToAngleRad(dir: Dir, yDown = false): number {
-  // Dir: 0 = right (+X), 1 = down, 2 = left (-X), 3 = up
-  const sign = yDown ? 1 : -1;
-  return (((dir % 4) + 4) % 4) * (Math.PI * 0.5) * sign;
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.uRelief = relief;
+    shader.vertexShader = 'uniform float uRelief;\n' + shader.vertexShader.replace(
+      '#include <defaultnormal_vertex>',
+      '#include <defaultnormal_vertex>\n transformedNormal.z *= uRelief;',
+    );
+    // A small virtual studio for the unlit mechanics scene. With a PMREM
+    // or direct lights the standard physical lighting path is used instead.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', /* glsl */ `
+      #include <lights_fragment_end>
+      #if !defined(USE_ENVMAP) && NUM_DIR_LIGHTS == 0 && NUM_POINT_LIGHTS == 0 && NUM_SPOT_LIGHTS == 0 && NUM_HEMI_LIGHTS == 0
+        float key = max(0., dot(normal, normalize(vec3(-.55,.72,.54))));
+        float rim = pow(1. - abs(normal.z), 2.);
+        float strip = pow(max(0.,dot(normal,normalize(vec3(-.32,.48,.86)))), 28.);
+        float edge = pow(max(0.,dot(normal,normalize(vec3(.74,-.22,.64)))), 16.);
+        reflectedLight.indirectDiffuse += diffuseColor.rgb * (.095 + .79 * key);
+        reflectedLight.indirectSpecular += mix(vec3(.68,.85,1.), diffuseColor.rgb, metalnessFactor * .7)
+          * (strip * 1.15 + edge * .64 + rim * .24);
+      #endif
+    `);
+  };
+  return mat;
 }
 
 abstract class VitreumPropBase extends THREE.Group implements BasePropGroup {
-  protected currentPhase: VisualPhase;
-  protected readonly artGroup = new THREE.Group();
-  protected readonly greyRig: TechnicalBoxRig;
-  protected readonly trackedMaterials: THREE.Material[] = [];
-  protected readonly trackedGeometries: THREE.BufferGeometry[] = [];
+  protected readonly artGroup: THREE.Group;
+  protected readonly greyRig: ReturnType<typeof greybox>;
+  protected readonly relief = { value: 1 };
+  protected readonly gold = this.metal('Gilded edge', 0xffc95a, 0.88, 0.22, 0.12);
+  protected readonly brass = this.metal('Chased brass', 0xbb7133, 0.8, 0.31);
+  protected readonly iron = this.metal('Blackened bronze', 0x283044, 0.63, 0.39);
   protected localTime = 0;
+  protected currentPhase: VisualPhase;
+  private disposed = false;
+  private readonly label: string;
 
-  constructor(
-    name: string,
-    w: number,
-    h: number,
-    greyLabel: string,
-    greyAccent: THREE.Color,
-    phase: VisualPhase = getVisualPhase(),
-    showDirTick = false,
-  ) {
+  constructor(name: string, w: number, h: number, label: string, accent: THREE.Color,
+    phase: VisualPhase = getVisualPhase(), directional = false) {
     super();
     this.name = name;
+    this.label = label;
+    this.artGroup = group(this, `${name}_Art`);
+    this.greyRig = greybox(this, w, h, label, accent, directional);
     this.currentPhase = phase;
-    this.artGroup.name = `${name}_Art`;
-    this.greyRig = buildGreyboxRig(w, h, greyLabel, greyAccent, showDirTick);
-
-    this.add(this.artGroup);
-    this.add(this.greyRig.group);
-    this.syncPhaseVisibility();
+    this.setVisualPhase(phase);
   }
 
-  get group(): this {
-    return this;
+  get group(): this { return this; }
+
+  protected metal(name: string, color: THREE.ColorRepresentation, metalness = 0.82,
+    roughness = 0.3, glow = 0.055) {
+    return surface(name, color, metalness, roughness, glow, this.relief);
   }
 
-  protected trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
-    this.trackedGeometries.push(geo);
-    return geo;
-  }
-
-  protected trackMat<T extends THREE.Material>(mat: T): T {
-    this.trackedMaterials.push(mat);
-    return mat;
-  }
-
-  private syncPhaseVisibility(): void {
-    const isGrey = this.currentPhase === 'greybox';
-    this.greyRig.group.visible = isGrey;
-    this.artGroup.visible = !isGrey;
-    syncVitreumMaterials(this.trackedMaterials, {
-      phase: this.currentPhase,
-      time: this.localTime,
-    });
+  protected glass(name: string, color: THREE.ColorRepresentation, glow = 0.28, opacity = 1) {
+    return surface(name, color, 0.04, 0.095, glow, this.relief, opacity);
   }
 
   setVisualPhase(phase: VisualPhase): void {
     this.currentPhase = phase;
-    this.syncPhaseVisibility();
+    this.greyRig.group.visible = phase === 'greybox';
+    this.artGroup.visible = phase !== 'greybox';
   }
 
   update(time: number): void {
     this.localTime = time;
-    syncVitreumMaterials(this.trackedMaterials, {
-      time,
-      phase: this.currentPhase,
-    });
+    this.relief.value = this.scale.z * this.artGroup.scale.z;
   }
 
   dispose(): void {
-    for (const geo of this.trackedGeometries) {
-      geo.dispose();
-    }
-    for (const mat of this.trackedMaterials) {
-      mat.dispose();
-    }
-    this.greyRig.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
-        obj.geometry.dispose();
-        if (obj.material instanceof THREE.Material) {
-          // Do not dispose shared cached label textures
-          obj.material.dispose();
-        }
+    if (this.disposed) return;
+    this.disposed = true;
+    const materials = new Set<THREE.Material>();
+    const geometries = new Set<THREE.BufferGeometry>();
+    this.traverse(obj => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
+        geometries.add(obj.geometry);
+        materials.add(obj.material);
       }
     });
+    for (const geo of geometries) geo.dispose();
+    for (const mat of materials) mat.dispose();
+    const cached = labelTextureCache.get(this.label);
+    if (cached && --cached.refs === 0) {
+      cached.texture.dispose();
+      labelTextureCache.delete(this.label);
+    }
   }
 }
 
-// ===========================================================================
-// 1. GOLDEN CHALICE / ROSE WINDOW TARGET (createChaliceMesh)
-// ===========================================================================
-
 class ChalicePropImpl extends VitreumPropBase implements ChaliceProp {
+  private readonly halo = group(this.artGroup, 'Twelve lights', 0, 5, -32);
+  private readonly liquid = group(this.artGroup, 'Bowl contents');
+  private readonly wave = createWaterStreamMaterial({
+    flowDir: [1, 0.15], flowSpeed: 1.4, foamAmount: 0.76, opacity: 0.97, side: THREE.FrontSide,
+  });
+  private readonly meniscus: THREE.Mesh;
+  private readonly crystal = this.glass('Blown flint', 0x8ad9fa, 0.18, 0.32);
   private fillRatio = 0;
-  private mode: 'water' | 'light';
-  private readonly bowlHeight: number;
-  private readonly bowlBottomY: number;
-
-  private readonly liquidMesh: THREE.Mesh;
-  private readonly meniscusMesh: THREE.Mesh;
-  private readonly haloGroup: THREE.Group;
-  private readonly liquidMat: TypedShaderMaterial<WaterStreamUniforms>;
-  private readonly leafSeamMat: TypedShaderMaterial<KintsugiSeamUniforms>;
-  private readonly haloBeamMat: TypedShaderMaterial<SolarBeamUniforms>;
-  private readonly bowlGlassMat: TypedShaderMaterial<GlassShardUniforms>;
 
   constructor(options: ChalicePropOptions = {}) {
-    const w = options.width ?? 88;
-    const h = options.height ?? 84;
-    const phase = options.phase ?? getVisualPhase();
-    super('VitreumChaliceProp', w, h, 'CHALICE', PALETTE.kintsugiGold, phase);
-
-    this.mode = options.mode ?? 'water';
-    const scaleX = w / 88;
-    const scaleY = h / 84;
-
-    const brassMat = this.trackMat(
-      createVenetianMetalMaterial(PALETTE.urushiBronze, PALETTE.kintsugiGold, phase),
-    );
-    const darkLeadMat = this.trackMat(
-      createVenetianMetalMaterial(PALETTE.leadCameFrame, PALETTE.leadPewterBevel, phase),
-    );
-    this.leafSeamMat = this.trackMat(
-      createKintsugiSeamMaterial({ phase, intensity: 1.05, flowSpeed: 1.1 }),
-    );
-    this.bowlGlassMat = this.trackMat(
-      createGlassShardMaterial({
-        phase,
-        preset: 'crystal',
-        goldGlow: 0.3,
-        prismBoost: 0.45,
-        opacity: 0.72,
-      }),
-    );
-    this.liquidMat = this.trackMat(
-      createWaterStreamMaterial({
-        phase,
-        flowDir: [0.3, 1.0],
-        flowSpeed: 1.35,
-        foamAmount: 0.85,
-        opacity: 0.94,
-      }),
-    );
-    this.haloBeamMat = this.trackMat(
-      createSolarBeamMaterial({
-        phase,
-        intensity: 0.4,
-        prismDispersion: 0.85,
-        opacity: 0.55,
-      }),
-    );
-
-    // 1. Rose-Window Halo Medallion behind the Chalice
-    this.haloGroup = new THREE.Group();
-    this.haloGroup.position.set(0, 8 * scaleY, -4);
-
-    const haloRingGeo = this.trackGeo(new THREE.RingGeometry(24 * scaleX, 39 * scaleX, 24));
-    const haloRing = new THREE.Mesh(haloRingGeo, this.haloBeamMat);
-    this.haloGroup.add(haloRing);
-
-    const petalShape = new THREE.Shape();
-    const petals = 12;
-    for (let i = 0; i <= petals * 4; i++) {
-      const a = (i / (petals * 4)) * Math.PI * 2;
-      const r = (30 + 9 * Math.abs(Math.cos(a * (petals * 0.5)))) * scaleX;
-      const px = Math.cos(a) * r;
-      const py = Math.sin(a) * r;
-      if (i === 0) petalShape.moveTo(px, py);
-      else petalShape.lineTo(px, py);
+    const w = options.width ?? 88, h = options.height ?? 84;
+    super('VitreumChaliceProp', w, h, 'CHALICE', PALETTE.kintsugiGold, options.phase);
+    this.artGroup.scale.set(w / 88, h / 84, 1);
+    const azure = this.glass('Lapis enamel', 0x1262bc);
+    const teal = this.glass('Turquoise enamel', 0x10a78e);
+    for (let i = 0; i < 12; i++) {
+      const a = TAU * i / 12, x = -Math.sin(a), y = Math.cos(a);
+      feather(this.halo, this.gold, 7.8, 32, 0, 2, x * 10, y * 10, 0, a);
+      feather(this.halo, i % 2 ? azure : teal, 6, 27, 0, 2, x * 12, y * 12, 1, a);
+      bead(this.halo, this.gold, x * 35, y * 35, 3, 1.65);
     }
-    const rosetteGeo = this.trackGeo(new THREE.ShapeGeometry(petalShape));
-    const rosetteMesh = new THREE.Mesh(rosetteGeo, this.haloBeamMat);
-    rosetteMesh.position.z = -0.5;
-    this.haloGroup.add(rosetteMesh);
-    this.artGroup.add(this.haloGroup);
+    ring(this.halo, this.brass, 33, 1, 0, 0, -1);
+    bake(this.halo);
 
-    // 2. Carved Brass Pedestal Foot, Stem & Jewel Knop (LatheGeometry)
-    const lathePts: THREE.Vector2[] = [
-      new THREE.Vector2(0, -40 * scaleY),
-      new THREE.Vector2(27 * scaleX, -40 * scaleY),
-      new THREE.Vector2(24 * scaleX, -35 * scaleY),
-      new THREE.Vector2(11 * scaleX, -29 * scaleY),
-      new THREE.Vector2(5.5 * scaleX, -20 * scaleY),
-      new THREE.Vector2(10 * scaleX, -14 * scaleY),
-      new THREE.Vector2(5.5 * scaleX, -8 * scaleY),
-      new THREE.Vector2(16 * scaleX, -2 * scaleY),
-      new THREE.Vector2(0, -2 * scaleY),
-    ];
-    const stemGeo = this.trackGeo(new THREE.LatheGeometry(lathePts, 20));
-    const stemMesh = new THREE.Mesh(stemGeo, brassMat);
-    this.artGroup.add(stemMesh);
-
-    // Faceted knop jewel on stem
-    const knopGeo = this.trackGeo(new THREE.OctahedronGeometry(6.5 * scaleX, 0));
-    const knopMesh = new THREE.Mesh(knopGeo, this.leafSeamMat);
-    knopMesh.position.set(0, -14 * scaleY, 3);
-    this.artGroup.add(knopMesh);
-
-    // 3. Parabolic Translucent Blown-Glass Goblet Bowl
-    this.bowlBottomY = -1 * scaleY;
-    this.bowlHeight = 36 * scaleY;
-    const bowlPts: THREE.Vector2[] = [
-      new THREE.Vector2(4 * scaleX, this.bowlBottomY),
-      new THREE.Vector2(22 * scaleX, this.bowlBottomY + this.bowlHeight * 0.25),
-      new THREE.Vector2(33 * scaleX, this.bowlBottomY + this.bowlHeight * 0.68),
-      new THREE.Vector2(38 * scaleX, this.bowlBottomY + this.bowlHeight),
-    ];
-    const bowlGeo = this.trackGeo(new THREE.LatheGeometry(bowlPts, 24));
-    const bowlMesh = new THREE.Mesh(bowlGeo, this.bowlGlassMat);
-    bowlMesh.position.z = 1.5;
-    this.artGroup.add(bowlMesh);
-
-    // Golden Kintsugi lip torus around top of goblet
-    const lipGeo = this.trackGeo(new THREE.TorusGeometry(37.5 * scaleX, 2.2, 10, 28));
-    const lipMesh = new THREE.Mesh(lipGeo, this.leafSeamMat);
-    lipMesh.rotation.x = Math.PI * 0.5;
-    lipMesh.position.set(0, this.bowlBottomY + this.bowlHeight, 1.5);
-    this.artGroup.add(lipMesh);
-
-    // 4. Rising Cobalt / Gold Liquid Core inside Goblet
-    const liqPts: THREE.Vector2[] = [
-      new THREE.Vector2(0, 0),
-      new THREE.Vector2(20 * scaleX, 0.26),
-      new THREE.Vector2(31 * scaleX, 0.7),
-      new THREE.Vector2(35.5 * scaleX, 1.0),
-      new THREE.Vector2(0, 1.0),
-    ];
-    const liqGeo = this.trackGeo(new THREE.LatheGeometry(liqPts, 22));
-    this.liquidMesh = new THREE.Mesh(liqGeo, this.liquidMat);
-    this.liquidMesh.position.set(0, this.bowlBottomY + 1, 1.0);
-    this.artGroup.add(this.liquidMesh);
-
-    const menGeo = this.trackGeo(new THREE.CircleGeometry(35 * scaleX, 22));
-    this.meniscusMesh = new THREE.Mesh(menGeo, this.leafSeamMat);
-    this.meniscusMesh.scale.set(1, 0.16, 1);
-    this.meniscusMesh.position.set(0, this.bowlBottomY + 1, 3.2);
-    this.artGroup.add(this.meniscusMesh);
-
-    // 5. Symmetrical Art Nouveau Botanical Acanthus Leaf Frame (Alfons Mucha whiplash curves)
-    for (const side of [-1, 1] as const) {
-      const leaf = new THREE.Shape();
-      leaf.moveTo(side * 12 * scaleX, -5 * scaleY);
-      leaf.bezierCurveTo(
-        side * 34 * scaleX,
-        -2 * scaleY,
-        side * 45 * scaleX,
-        18 * scaleY,
-        side * 39 * scaleX,
-        37 * scaleY,
-      );
-      leaf.bezierCurveTo(
-        side * 35 * scaleX,
-        42 * scaleY,
-        side * 30 * scaleX,
-        36 * scaleY,
-        side * 33 * scaleX,
-        29 * scaleY,
-      );
-      leaf.bezierCurveTo(
-        side * 37 * scaleX,
-        15 * scaleY,
-        side * 27 * scaleX,
-        2 * scaleY,
-        side * 9 * scaleX,
-        -2 * scaleY,
-      );
-      leaf.closePath();
-
-      const leafGeo = this.trackGeo(
-        new THREE.ExtrudeGeometry(leaf, {
-          depth: 3.5,
-          bevelEnabled: true,
-          bevelThickness: 0.9,
-          bevelSize: 0.8,
-          bevelSegments: 2,
-        }),
-      );
-      const leafMesh = new THREE.Mesh(leafGeo, brassMat);
-      leafMesh.position.z = 2.0;
-      this.artGroup.add(leafMesh);
-
-      const leadTrim = new THREE.Mesh(leafGeo, darkLeadMat);
-      leadTrim.scale.set(1.03, 1.03, 0.5);
-      leadTrim.position.z = 1.1;
-      this.artGroup.add(leadTrim);
+    const cup = group(this.artGroup, 'Fluted cup');
+    cup.rotation.x = this.liquid.rotation.x = 0.14;
+    lathe(cup, this.brass, [
+      [0,-39],[23,-39],[24,-37],[23,-35],[18,-34],[16,-32],[10,-30],[6,-27],
+      [4,-23],[4,-19],[8,-16],[9,-14],[8,-12],[5,-10],[6,-7],[15,-5],[18,-2],[0,0],
+    ], 48);
+    for (const [r,y,t] of [[23,-36,1.3],[17,-33,1],[6,-26,1],[6,-18,1.1],
+      [8,-14,1.6],[6,-9,1],[13,-5,1.5],[28,28,0.8],[29.3,33,2],[29,36,0.85]]) {
+      ring(cup, this.gold, r, t, 0, y, 0).rotation.x = Math.PI / 2;
     }
-
-    this.setMode(this.mode);
+    for (let i = -4; i <= 4; i++) {
+      const a = i * 0.34, x = Math.sin(a), z = Math.cos(a);
+      cord(cup, this.gold, 0.78, [[20*x,-35,20*z],[10*x,-30,10*z],[5*x,-26,5*z],[4*x,-19,4*z]], 8);
+      bead(cup, azure, 29.5*x, 30, 29.5*z, 1.3, 1.8, 1.3);
+    }
+    gem(cup, teal, 0,-14,10, 5,5,3);
+    for (const d of sides) {
+      cord(cup, this.gold, 2.2, [[11*d,-5,1],[28*d,1,3],[41*d,17,2],[40*d,31,0],
+        [34*d,35,0],[31*d,29,1],[35*d,26,2],[37*d,29,3]], 32);
+      cord(cup, this.brass, 1.35, [[15*d,-4,0],[29*d,5,2],[34*d,18,0],[28*d,23,0]]);
+      feather(cup, this.gold, 4.3, 20, 3*d, 3, d*16,-4,7, -d*0.61);
+      gem(cup, azure, 36*d,28,4, 2.4,3);
+    }
+    for (let i = -2; i <= 2; i++) {
+      const x = i * 6;
+      feather(cup, this.gold, 4.2, 11 + Math.abs(i)*2, i*1.5, 2.7, x,-5,15, -i*0.15);
+    }
+    bake(cup);
+    this.crystal.transmission = 0.26;
+    this.crystal.thickness = 2.2;
+    const profile: XY[] = [];
+    const fluid: XY[] = [[0,0]];
+    for (let i = 0; i <= 16; i++) {
+      const r = i / 16;
+      profile.push([29*r, -5 + 40*r*r]);
+      fluid.push([27*r, r*r]);
+    }
+    profile.push([28,35],[27,32]);
+    lathe(cup, this.crystal, profile, 48).renderOrder = 10;
+    lathe(this.liquid, this.wave, fluid, 40).renderOrder = 8;
+    this.meniscus = mesh(this.liquid, new THREE.CircleGeometry(27, 40),
+      this.glass('Liquid horizon', PALETTE.kintsugiGlint, 0.85), 0,1,0);
+    this.meniscus.rotation.x = -Math.PI / 2;
+    this.setMode(options.mode ?? 'water');
     this.setFill(0);
   }
 
   setMode(mode: 'water' | 'light'): void {
-    this.mode = mode;
-    if (mode === 'light') {
-      this.liquidMat.uniforms.uDeepColor.value.copy(PALETTE.kintsugiGold);
-      this.liquidMat.uniforms.uShimmerColor.value.copy(PALETTE.kintsugiGlint);
-      this.liquidMat.uniforms.uFoamColor.value.copy(PALETTE.sunbeamCrown);
-    } else {
-      this.liquidMat.uniforms.uDeepColor.value.copy(PALETTE.cobaltWater);
-      this.liquidMat.uniforms.uShimmerColor.value.copy(PALETTE.cobaltShimmer);
-      this.liquidMat.uniforms.uFoamColor.value.copy(PALETTE.cobaltFoam);
-    }
-    this.setFill(this.fillRatio);
+    const lit = mode === 'light', u = this.wave.uniforms;
+    u.uDeepColor.value.copy(lit ? PALETTE.kintsugiHotSolder : PALETTE.cobaltWater);
+    u.uShimmerColor.value.copy(lit ? PALETTE.kintsugiGlint : PALETTE.cobaltShimmer);
+    u.uFoamColor.value.copy(lit ? PALETTE.sunbeamCrown : PALETTE.cobaltFoam);
+    const mat = this.meniscus.material as Surface;
+    mat.color.copy(lit ? PALETTE.kintsugiGlint : PALETTE.cobaltShimmer);
+    mat.emissive.copy(mat.color);
   }
 
   setFill(fill01: number): void {
-    this.fillRatio = clamp01(fill01);
-    const f = this.fillRatio;
-
-    const showLiquid = f > 0.008;
-    this.liquidMesh.visible = showLiquid;
-    this.meniscusMesh.visible = showLiquid;
-
-    if (showLiquid) {
-      const curH = Math.max(0.8, (this.bowlHeight - 2.5) * f);
-      const radiusFactor = 0.42 + 0.58 * Math.sqrt(f);
-      this.liquidMesh.scale.set(radiusFactor, curH, radiusFactor);
-      this.meniscusMesh.position.y = this.bowlBottomY + 1 + curH;
-      this.meniscusMesh.scale.set(radiusFactor * 0.96, 0.14, 1);
-    }
-
-    // Golden Kintsugi & Rose Halo awakening as chalice approaches full
-    const awaken = Math.max(0, (f - 0.72) / 0.28);
-    const haloScale = 0.72 + 0.22 * f + 0.28 * awaken;
-    this.haloGroup.scale.set(haloScale, haloScale, 1);
-
-    this.haloBeamMat.uniforms.uIntensity.value = 0.32 + 0.55 * f + 1.15 * awaken;
-    this.haloBeamMat.uniforms.uOpacity.value = 0.26 + 0.35 * f + 0.39 * awaken;
-    this.leafSeamMat.uniforms.uIntensity.value = 0.9 + 0.95 * f + 0.75 * awaken;
-    this.bowlGlassMat.uniforms.uGoldGlow.value = 0.22 + 0.78 * f;
-
-    // Update greybox gauge bar
-    this.greyRig.fillBar.visible = showLiquid;
-    this.greyRig.fillBar.scale.set(1, Math.max(0.01, f), 1);
+    const f = this.fillRatio = clamp01(fill01);
+    this.greyRig.bar.visible = this.liquid.visible = f > 0.005;
+    this.greyRig.bar.scale.y = Math.max(0.01, f);
+    // A paraboloid's radius scales with the square root of the liquid height.
+    this.liquid.scale.set(Math.sqrt(f), 35*f, Math.sqrt(f));
+    this.liquid.position.y = -3;
+    this.halo.scale.setScalar(0.54 + 0.45*f + 0.21*THREE.MathUtils.smoothstep(f, 0.72, 1));
+    this.gold.emissiveIntensity = 0.12 + f*f*0.47;
   }
 
   override update(time: number): void {
     super.update(time);
-    const breath = 1 + 0.035 * Math.sin(time * 2.4);
-    const spinRate = this.fillRatio >= 0.99 ? 0.55 : 0.16;
-    this.haloGroup.rotation.z = time * spinRate;
-    const baseScale = 0.72 + 0.22 * this.fillRatio + 0.28 * Math.max(0, (this.fillRatio - 0.72) / 0.28);
-    this.haloGroup.scale.set(baseScale * breath, baseScale * breath, 1);
+    syncVitreumMaterials([this.wave], { time, phase: this.currentPhase });
+    this.halo.rotation.z = 0.14*time + this.fillRatio*1.25;
+    this.meniscus.position.y = 1 + Math.sin(time*4.2)*0.012;
+    this.meniscus.rotation.y = Math.sin(time*3.3)*0.024;
   }
 }
 
@@ -738,135 +538,52 @@ export function createChaliceMesh(options?: ChalicePropOptions): ChaliceProp {
   return new ChalicePropImpl(options);
 }
 
-// ===========================================================================
-// 2. RUBY SENTINEL CLOCKWORK TURRET (createSentinelMesh)
-// ===========================================================================
-
 class SentinelPropImpl extends VitreumPropBase implements SentinelProp {
-  private chargeRatio = 0;
-  private readonly outerGear: THREE.Mesh;
-  private readonly innerGear: THREE.Mesh;
-  private readonly eyeGroup: THREE.Group;
-  private readonly chargeCorona: THREE.Mesh;
-  private readonly rubyEyeMat: TypedShaderMaterial<LavaHazardUniforms>;
-  private readonly rubyLensMat: TypedShaderMaterial<GlassShardUniforms>;
-  private readonly goldTrimMat: TypedShaderMaterial<KintsugiSeamUniforms>;
+  private readonly barrel = group(this.artGroup, 'Focusing carriage', 0, 0, 12);
+  private readonly outer = group(this.artGroup, 'Escapement');
+  private readonly inner = group(this.artGroup, 'Pinion');
+  private readonly ruby = this.glass('Pigeon blood ruby', 0xfa1537);
+  private readonly flare = group(this.barrel, 'Ignition', 26, 0, 6);
+  private charge = 0;
+  private firedAt = -Infinity;
+  private firing = false;
 
   constructor(options: SentinelPropOptions = {}) {
     const size = options.size ?? 44;
-    const phase = options.phase ?? getVisualPhase();
-    super('VitreumSentinelProp', size, size, 'SENTINEL', PALETTE.rubyLava, phase, true);
-
-    const s = size / 44;
-    const leadMat = this.trackMat(
-      createVenetianMetalMaterial(PALETTE.leadCameFrame, PALETTE.leadPewterBevel, phase),
-    );
-    const brassMat = this.trackMat(
-      createVenetianMetalMaterial(PALETTE.urushiBronze, PALETTE.kintsugiGold, phase),
-    );
-    this.goldTrimMat = this.trackMat(
-      createKintsugiSeamMaterial({ phase, intensity: 0.95, flowSpeed: 1.2 }),
-    );
-    this.rubyEyeMat = this.trackMat(
-      createLavaHazardMaterial({ phase, boilSpeed: 1.3, heatIntensity: 1.0 }),
-    );
-    this.rubyLensMat = this.trackMat(
-      createGlassShardMaterial({
-        phase,
-        preset: 'ruby',
-        prismBoost: 0.38,
-        bevelWidth: 0.12,
-        opacity: 0.86,
-      }),
-    );
-
-    // 1. Octagonal Lead-Iron Clockmaker Chassis
-    const chassisGeo = this.trackGeo(new THREE.CylinderGeometry(20 * s, 22 * s, 8, 8));
-    chassisGeo.rotateX(Math.PI * 0.5);
-    const chassisMesh = new THREE.Mesh(chassisGeo, leadMat);
-    this.artGroup.add(chassisMesh);
-
-    // 2. Counter-Rotating Venetian Brass Clockwork Gears
-    const gearShapeA = createToothedGearShape(18.5 * s, 15.5 * s, 11.5 * s, 12);
-    const gearGeoA = this.trackGeo(
-      new THREE.ExtrudeGeometry(gearShapeA, { depth: 2.5, bevelEnabled: false }),
-    );
-    this.outerGear = new THREE.Mesh(gearGeoA, brassMat);
-    this.outerGear.position.z = 3.2;
-    this.artGroup.add(this.outerGear);
-
-    const gearShapeB = createToothedGearShape(13.5 * s, 11.2 * s, 7.5 * s, 8);
-    const gearGeoB = this.trackGeo(
-      new THREE.ExtrudeGeometry(gearShapeB, { depth: 2.0, bevelEnabled: false }),
-    );
-    this.innerGear = new THREE.Mesh(gearGeoB, this.goldTrimMat);
-    this.innerGear.position.z = 4.6;
-    this.artGroup.add(this.innerGear);
-
-    // 3. Directional Focuser Barrel / Prongs pointing +X (canonical dir = 0)
-    for (const side of [-1, 1] as const) {
-      const prong = new THREE.Shape();
-      prong.moveTo(8 * s, side * 7 * s);
-      prong.lineTo(25 * s, side * 4.2 * s);
-      prong.lineTo(22 * s, side * 9.5 * s);
-      prong.lineTo(6 * s, side * 12 * s);
-      prong.closePath();
-
-      const prongGeo = this.trackGeo(
-        new THREE.ExtrudeGeometry(prong, {
-          depth: 4,
-          bevelEnabled: true,
-          bevelSize: 0.6,
-          bevelThickness: 0.6,
-          bevelSegments: 1,
-        }),
-      );
-      const prongMesh = new THREE.Mesh(prongGeo, brassMat);
-      prongMesh.position.z = 2.0;
-      this.artGroup.add(prongMesh);
+    super('VitreumSentinelProp', size, size, 'SENTINEL', PALETTE.rubyLava, options.phase, true);
+    this.artGroup.scale.set(size/44, size/44, 1);
+    const chassis = group(this.artGroup, 'Watch case', -2);
+    this.outer.position.x = this.inner.position.x = -2;
+    const heat = this.glass('Hot enamel', PALETTE.rubyCore, 1.7);
+    mesh(chassis, new THREE.CylinderGeometry(19,21,6,12), this.iron).rotation.x = Math.PI/2;
+    ring(chassis, this.brass, 19.6, 1, 0,0,2);
+    gear(this.outer, this.brass, 19, 12.6, 14, 3, 3);
+    gear(this.inner, this.gold, 13, 7.7, 9, 6.8, 2.7);
+    for (let i = 0; i < 7; i++) {
+      const a = TAU*(i+0.16)/7;
+      bead(this.outer, this.gold, 14.6*Math.cos(a),14.6*Math.sin(a),6.7,1);
     }
-
-    // 4. Rotating Ruby Cabochon Lens Eye + Muzzle Charge Corona
-    this.eyeGroup = new THREE.Group();
-    this.eyeGroup.position.set(3 * s, 0, 6.2);
-
-    const coreGeo = this.trackGeo(new THREE.SphereGeometry(8.8 * s, 16, 12));
-    coreGeo.scale(1, 1, 0.55);
-    const coreMesh = new THREE.Mesh(coreGeo, this.rubyEyeMat);
-    this.eyeGroup.add(coreMesh);
-
-    const facetLensGeo = this.trackGeo(new THREE.OctahedronGeometry(7.6 * s, 1));
-    facetLensGeo.scale(1.05, 0.85, 0.5);
-    const facetLens = new THREE.Mesh(facetLensGeo, this.rubyLensMat);
-    facetLens.position.z = 1.6;
-    this.eyeGroup.add(facetLens);
-
-    // Slit pupil ring
-    const pupilGeo = this.trackGeo(new THREE.RingGeometry(2.6 * s, 4.2 * s, 6));
-    const pupilMesh = new THREE.Mesh(pupilGeo, this.goldTrimMat);
-    pupilMesh.position.set(2.2 * s, 0, 4.8);
-    this.eyeGroup.add(pupilMesh);
-
-    this.artGroup.add(this.eyeGroup);
-
-    // Pre-fire incandescent ruby charge halo at muzzle (+X)
-    const coronaGeo = this.trackGeo(new THREE.CircleGeometry(11 * s, 16));
-    const coronaMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: PALETTE.rubyCore,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    this.chargeCorona = new THREE.Mesh(coronaGeo, coronaMat);
-    this.chargeCorona.position.set(17 * s, 0, 8.5);
-    this.artGroup.add(this.chargeCorona);
-
-    if (options.dir !== undefined) {
-      this.setDirection(options.dir);
+    bake(this.outer);
+    lathe(this.barrel, this.brass, [[0,4],[7,4],[7.4,9],[6,12],[4,18],[5,20],[5,24],[4,25],[0,25]], 24)
+      .rotation.z = -Math.PI/2;
+    for (const [x,r] of [[12,6.3],[16,5],[21,5.4],[24,5.7]]) {
+      ring(this.barrel, this.gold, r, 1, x,0,0,TAU,20).rotation.y = Math.PI/2;
     }
+    bead(this.barrel, this.ruby, 25,0,0, 2,4.4,4.4);
+    for (const d of sides) {
+      cord(this.barrel, this.iron, 1.2, [[6,d*8,0],[13,d*8,1],[21,d*6.8,1],[23,d*5,1]], 9);
+    }
+    bake(this.barrel);
+    ring(chassis, this.iron, 9,1.7, 0,0,16.5);
+    ring(chassis, this.gold, 8,0.9, 0,0,17.5);
+    const eye = mesh(chassis, new THREE.IcosahedronGeometry(8,1), this.ruby, 0,0,17);
+    eye.scale.z = 0.82;
+    gem(chassis, this.iron, 1,0,23.7, 2.9,6,1);
+    gem(chassis, heat, 1,0,24.6, 1.2,4.7,1);
+    bead(chassis, heat, -3.3,3.7,22.8, 1.35);
+    bake(chassis);
+    star(this.flare, heat, 9, 8, 0);
+    this.setDirection(options.dir ?? 0);
     this.setCharge(0);
   }
 
@@ -875,31 +592,30 @@ class SentinelPropImpl extends VitreumPropBase implements SentinelProp {
   }
 
   setCharge(charge01: number): void {
-    this.chargeRatio = clamp01(charge01);
-    const c = this.chargeRatio;
-
-    this.rubyEyeMat.uniforms.uHeatIntensity.value = 0.95 + 1.55 * c;
-    this.rubyEyeMat.uniforms.uBoilSpeed.value = 1.2 + 3.2 * c;
-    this.rubyLensMat.uniforms.uGoldGlow.value = 0.15 + 0.85 * c;
-
-    const coronaMat = this.chargeCorona.material as THREE.MeshBasicMaterial;
-    coronaMat.opacity = c * c * 0.88;
-    const sc = 0.35 + 1.1 * c;
-    this.chargeCorona.scale.set(sc, sc, 1);
-
-    const eyeScale = 1 + 0.14 * c;
-    this.eyeGroup.scale.set(eyeScale, eyeScale, 1);
-
-    this.greyRig.fillBar.visible = c > 0.01;
-    this.greyRig.fillBar.scale.set(Math.max(0.01, c), 1, 1);
+    const c = clamp01(charge01);
+    if (c === 1 && this.charge < 1) this.firing = true;
+    if (c < 1) this.firing = false;
+    this.charge = c;
+    this.ruby.emissiveIntensity = 0.48 + c*c*1.7;
+    this.flare.visible = c > 0.15;
+    this.greyRig.bar.visible = c > 0.01;
+    this.greyRig.bar.scale.x = Math.max(0.01,c);
   }
 
   override update(time: number): void {
+    if (time < this.localTime) this.firedAt = -Infinity;
     super.update(time);
-    const speedMult = 1 + this.chargeRatio * 4.5;
-    this.outerGear.rotation.z = time * 0.65 * speedMult;
-    this.innerGear.rotation.z = -time * 1.15 * speedMult;
-    this.eyeGroup.rotation.z = Math.sin(time * 2.2) * 0.12;
+    if (this.firing) {
+      this.firedAt = time;
+      this.firing = false;
+    }
+    const c = this.charge, age = time - this.firedAt;
+    const kick = age < 0.35 ? Math.exp(-age*11)*Math.cos(age*25) : 0;
+    this.barrel.position.x = c < 1 ? -3.4*c*c : -5.8*kick;
+    this.outer.rotation.z = time*0.58;
+    this.inner.rotation.z = -time*0.58*14/9;
+    this.flare.scale.setScalar(c*(0.76 + 0.12*Math.sin(time*19) + 0.5*kick));
+    this.flare.rotation.z = time*1.4;
   }
 }
 
@@ -907,151 +623,63 @@ export function createSentinelMesh(options?: SentinelPropOptions): SentinelProp 
   return new SentinelPropImpl(options);
 }
 
-// ===========================================================================
-// 3. 45° CUT-CRYSTAL PRISM MIRROR (createPrismMesh)
-// ===========================================================================
-
 function resolvePrismIsSlash(orientation: PrismOrientation): boolean {
   if (typeof orientation === 'string') {
-    const norm = orientation.trim().toLowerCase();
-    if (norm === '\\' || norm === 'back' || norm === 'backslash' || norm === 'nw' || norm === 'se') {
-      return false;
-    }
-    return true;
+    return !['\\', 'back', 'backslash', 'nw', 'se'].includes(orientation.trim().toLowerCase());
   }
   if (orientation === Mat.MirrorBack) return false;
   if (orientation === Mat.MirrorSlash) return true;
-  // Quarter turns: 0, 2 -> '/', 1, 3 -> '\'
-  const mod = ((Math.round(orientation) % 4) + 4) % 4;
-  return mod % 2 === 0;
+  return Math.round(orientation) % 2 === 0;
 }
 
 class PrismPropImpl extends VitreumPropBase implements PrismProp {
-  private readonly pivotGroup = new THREE.Group();
-  private readonly greyDiagLine: THREE.Line;
+  private readonly pivotGroup = group(this.artGroup, 'Mirror plane');
+  private readonly diagonal: THREE.Line;
+  private readonly glint: THREE.Mesh;
 
-  constructor(
-    orientation: PrismOrientation = 'slash',
-    options: PrismPropOptions = {},
-  ) {
+  constructor(orientation: PrismOrientation = 'slash', options: PrismPropOptions = {}) {
     const size = options.size ?? CELL;
-    const phase = options.phase ?? getVisualPhase();
-    super('VitreumPrismProp', size, size, 'PRISM', PALETTE.crystalClear, phase);
-
-    const half = size * 0.46;
-
-    const crystalMat = this.trackMat(
-      createGlassShardMaterial({
-        phase,
-        preset: 'crystal',
-        prismBoost: 1.25,
-        ior: 1.62,
-        bevelWidth: 0.11,
-        opacity: 0.82,
-      }),
-    );
-    const goldFrameMat = this.trackMat(
-      createKintsugiSeamMaterial({ phase, intensity: 1.2, flowSpeed: 0.9 }),
-    );
-    const causticLineMat = this.trackMat(
-      createSolarBeamMaterial({
-        phase,
-        intensity: 1.15,
-        prismDispersion: 1.35,
-        dustDensity: 0.4,
-      }),
-    );
-    const pewterMat = this.trackMat(
-      createVenetianMetalMaterial(PALETTE.leadPewterBevel, PALETTE.kintsugiGold, phase),
-    );
-
-    // Right-isosceles cut crystal wedge with hypotenuse along y = +x ('/' canonical orientation)
-    const wedgeShape = new THREE.Shape();
-    wedgeShape.moveTo(-half, -half);
-    wedgeShape.lineTo(half, -half);
-    wedgeShape.lineTo(half, half);
-    wedgeShape.closePath();
-
-    const wedgeGeo = this.trackGeo(
-      new THREE.ExtrudeGeometry(wedgeShape, {
-        depth: 7,
-        bevelEnabled: true,
-        bevelThickness: 1.4,
-        bevelSize: 1.1,
-        bevelSegments: 2,
-      }),
-    );
-    wedgeGeo.translate(0, 0, -3.5);
-    const wedgeMesh = new THREE.Mesh(wedgeGeo, crystalMat);
-    this.pivotGroup.add(wedgeMesh);
-
-    // Secondary upper-left ghost bevel facet so full 45° diamond frame feels jewel-mounted
-    const upperFacetShape = new THREE.Shape();
-    upperFacetShape.moveTo(-half, -half);
-    upperFacetShape.lineTo(-half, half);
-    upperFacetShape.lineTo(half, half);
-    upperFacetShape.closePath();
-    const upperFacetGeo = this.trackGeo(new THREE.ShapeGeometry(upperFacetShape));
-    const upperFacetMat = this.trackMat(
-      createGlassShardMaterial({
-        phase,
-        preset: 'crystal',
-        prismBoost: 0.55,
-        opacity: 0.28,
-      }),
-    );
-    const upperFacetMesh = new THREE.Mesh(upperFacetGeo, upperFacetMat);
-    upperFacetMesh.position.z = -1.5;
-    this.pivotGroup.add(upperFacetMesh);
-
-    // Fine 24k Gold Bezel Spine + Internal Caustic Dispersion Mirror Plane along 45° diagonal
-    const diagLen = Math.hypot(half * 2, half * 2);
-    const mirrorSpineGeo = this.trackGeo(new THREE.PlaneGeometry(diagLen, 3.2));
-    const mirrorSpine = new THREE.Mesh(mirrorSpineGeo, goldFrameMat);
-    mirrorSpine.rotation.z = Math.PI * 0.25;
-    mirrorSpine.position.z = 4.6;
-    this.pivotGroup.add(mirrorSpine);
-
-    const internalReflectGeo = this.trackGeo(new THREE.PlaneGeometry(diagLen * 0.94, 5.8));
-    const internalReflect = new THREE.Mesh(internalReflectGeo, causticLineMat);
-    internalReflect.rotation.z = Math.PI * 0.25;
-    internalReflect.position.z = 5.2;
-    this.pivotGroup.add(internalReflect);
-
-    // Art Nouveau Trefoil Gold/Pewter Corner Clasps at diagonal endpoints & right-angle corner
-    const claspGeo = this.trackGeo(new THREE.OctahedronGeometry(2.6, 0));
-    const corners: [number, number][] = [
-      [-half, -half],
-      [half, half],
-      [half, -half],
-    ];
-    for (const [cx, cy] of corners) {
-      const clasp = new THREE.Mesh(claspGeo, pewterMat);
-      clasp.position.set(cx, cy, 4.8);
-      this.pivotGroup.add(clasp);
+    super('VitreumPrismProp', size, size, 'PRISM', PALETTE.crystalClear, options.phase);
+    this.artGroup.scale.set(size/25,size/25,1);
+    const p = this.pivotGroup;
+    const crystal = this.glass('Dispersive flint', 0x94eaff, 0.36, 0.58);
+    crystal.ior = 1.68;
+    crystal.iridescence = 0.62;
+    plate(p, this.iron, [[-10,-10],[10,-10],[10,10]], -4,3,0.95);
+    cord(p, this.gold, 0.75, [[-9,-10,-0.2],[4,-9,0],[9,-4,0],[10,9,0]]);
+    feather(p, this.gold, 2.5,10,0,1, 8,-8,0, Math.PI/4);
+    plate(p, crystal, [[-9.5,-9.5],[9.5,-9.5],[9.5,9.5]], 0,5,1.15).renderOrder = 9;
+    // Dispersion stays inside the glass, leaving a single sharp reflecting edge.
+    const plane = new THREE.PlaneGeometry(20, 4, 1, spectrum.length - 1);
+    const colors: number[] = [];
+    for (const c of spectrum) colors.push(c.r,c.g,c.b,c.r,c.g,c.b);
+    plane.setAttribute('color', new THREE.Float32BufferAttribute(colors,3));
+    const rainbow = mesh(p, plane, new THREE.MeshBasicMaterial({ vertexColors: true }), 2,-2,3);
+    rainbow.rotation.z = Math.PI/4;
+    const silver = this.glass('Silvered face', PALETTE.crystalClear, 0.94);
+    cord(p, silver, 1.15, [[-10,-10,6],[0,0,6.4],[10,10,6]], 6);
+    for (const [x,y] of [[-10,-10],[10,10],[10,-10]]) {
+      bead(p, this.brass, x,y,5.9, 2.28);
+      gem(p, this.gold, x,y,8, 1.85,2.25,1.5);
     }
-
-    this.artGroup.add(this.pivotGroup);
-
-    // Greybox 45° technical mirror vector line
-    const gGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(-half, -half, 1.4),
-      new THREE.Vector3(half, half, 1.4),
-    ]);
-    this.greyDiagLine = new THREE.Line(
-      gGeo,
-      new THREE.LineBasicMaterial({ color: PALETTE.kintsugiGlint }),
-    );
-    this.greyRig.group.add(this.greyDiagLine);
-
+    bake(p);
+    this.glint = star(p, silver, 2.9,4,8);
+    const r = size * 0.46;
+    this.diagonal = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(-r,-r,1.4), new THREE.Vector3(r,r,1.4),
+    ]), new THREE.LineBasicMaterial({ color: PALETTE.kintsugiGlint }));
+    this.greyRig.group.add(this.diagonal);
     this.setOrientation(orientation);
   }
 
   setOrientation(orientation: PrismOrientation): void {
-    const isSlash = resolvePrismIsSlash(orientation);
-    const rotZ = isSlash ? 0 : -Math.PI * 0.5;
-    this.pivotGroup.rotation.z = rotZ;
-    this.greyDiagLine.rotation.z = rotZ;
+    this.pivotGroup.rotation.z = this.diagonal.rotation.z = resolvePrismIsSlash(orientation) ? 0 : -Math.PI/2;
+  }
+
+  override update(time: number): void {
+    super.update(time);
+    const x = 7*Math.sin(time*1.4);
+    this.glint.position.x = this.glint.position.y = x;
   }
 }
 
@@ -1062,137 +690,66 @@ export function createPrismMesh(
   return new PrismPropImpl(orientation, options);
 }
 
-// ===========================================================================
-// 4. CIRCULAR FACETED CRYSTAL LENS (createLensMesh)
-// ===========================================================================
-
 class LensPropImpl extends VitreumPropBase implements LensProp {
-  private isFocused = false;
-  private readonly rainbowHaloGroup = new THREE.Group();
-  private readonly lensCrystalMat: TypedShaderMaterial<GlassShardUniforms>;
-  private readonly rainbowBeamMat: TypedShaderMaterial<SolarBeamUniforms>;
-  private readonly goldRimMat: TypedShaderMaterial<KintsugiSeamUniforms>;
+  private readonly halo = group(this.artGroup, 'Spectrum gimbal');
+  private readonly lens = this.glass('Biconvex crown glass', 0x64c9ff, 0.28, 0.54);
 
   constructor(options: LensPropOptions = {}) {
-    const w = options.width ?? 50;
-    const h = options.height ?? 72;
-    const phase = options.phase ?? getVisualPhase();
-    super('VitreumLensProp', w, h, 'LENS', PALETTE.crystalClear, phase);
-
-    const rx = w * 0.44;
-    const ry = h * 0.44;
-
-    const frameMat = this.trackMat(
-      createVenetianMetalMaterial(PALETTE.leadPewterBevel, PALETTE.kintsugiGold, phase),
-    );
-    this.lensCrystalMat = this.trackMat(
-      createGlassShardMaterial({
-        phase,
-        preset: 'crystal',
-        prismBoost: 0.9,
-        ior: 1.63,
-        bevelWidth: 0.14,
-        opacity: 0.78,
-      }),
-    );
-    this.goldRimMat = this.trackMat(
-      createKintsugiSeamMaterial({ phase, intensity: 0.95, flowSpeed: 1.1 }),
-    );
-    this.rainbowBeamMat = this.trackMat(
-      createSolarBeamMaterial({
-        phase,
-        intensity: 1.45,
-        prismDispersion: 1.6,
-        dustDensity: 1.1,
-      }),
-    );
-
-    // 1. Biconvex Step-Cut Fresnel Crystal Jewel Disc
-    const outerDomeGeo = this.trackGeo(new THREE.SphereGeometry(1, 24, 14));
-    outerDomeGeo.scale(rx, ry, 7.5);
-    const outerDome = new THREE.Mesh(outerDomeGeo, this.lensCrystalMat);
-    this.artGroup.add(outerDome);
-
-    // Inner faceted rose-cut optical ring
-    const innerRingGeo = this.trackGeo(new THREE.RingGeometry(0.45, 0.76, 12));
-    innerRingGeo.scale(rx, ry, 1);
-    const innerRing = new THREE.Mesh(innerRingGeo, this.lensCrystalMat);
-    innerRing.position.z = 7.6;
-    this.artGroup.add(innerRing);
-
-    // 2. Slender Art Nouveau Brass & Pewter Gimbal Frame + Top/Bottom Finials
-    const bezelGeo = this.trackGeo(new THREE.TorusGeometry(1, 0.075, 10, 32));
-    bezelGeo.scale(rx, ry, 28);
-    const bezelMesh = new THREE.Mesh(bezelGeo, frameMat);
-    bezelMesh.position.z = 2.0;
-    this.artGroup.add(bezelMesh);
-
-    const finialGeo = this.trackGeo(new THREE.OctahedronGeometry(4.2, 0));
-    for (const sign of [-1, 1] as const) {
-      const finial = new THREE.Mesh(finialGeo, this.goldRimMat);
-      finial.scale.set(0.85, 1.35, 0.7);
-      finial.position.set(0, sign * (ry + 3.5), 3.0);
-      this.artGroup.add(finial);
+    const w = options.width ?? 50, h = options.height ?? 72;
+    super('VitreumLensProp', w,h,'LENS', PALETTE.crystalClear, options.phase);
+    this.artGroup.scale.set(w/50,h/58,1);
+    const cell = group(this.artGroup, 'Engraved eye');
+    const profile: XY[] = [];
+    for (const d of sides) {
+      for (let i = 0; i <= 14; i++) {
+        const t = d < 0 ? i/14 : 1-i/14;
+        profile.push([19*t, d*(1.7 + 7.7*(1-t*t))]);
+      }
     }
-
-    // 3. Cauchy Prismatic Rainbow Dispersion Halo (ignites on setFocused(true)!)
-    this.rainbowHaloGroup.position.z = -2.0;
-    const coronaRingGeo = this.trackGeo(new THREE.RingGeometry(0.95, 1.42, 32));
-    coronaRingGeo.scale(rx, ry, 1);
-    const coronaRing = new THREE.Mesh(coronaRingGeo, this.rainbowBeamMat);
-    this.rainbowHaloGroup.add(coronaRing);
-
-    const dispersionSwatches = VITREUM_SWATCHES.prism.dispersionColors;
-    for (let i = 0; i < dispersionSwatches.length; i++) {
-      const arcStart = (i / dispersionSwatches.length) * Math.PI * 2;
-      const arcLen = (Math.PI * 2) / dispersionSwatches.length;
-      const arcGeo = this.trackGeo(new THREE.RingGeometry(1.06, 1.34, 10, 1, arcStart, arcLen * 0.88));
-      arcGeo.scale(rx, ry, 1);
-      const arcMat = this.trackMat(
-        new THREE.MeshBasicMaterial({
-          color: dispersionSwatches[i],
-          transparent: true,
-          opacity: 0.72,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        }),
-      );
-      const arcMesh = new THREE.Mesh(arcGeo, arcMat);
-      arcMesh.position.z = 0.5;
-      this.rainbowHaloGroup.add(arcMesh);
+    this.lens.specularIntensity = 1;
+    this.lens.ior = 1.73;
+    this.lens.iridescence = 0.35;
+    const optic = lathe(cell, this.lens, profile, 48);
+    optic.rotation.x = Math.PI/2;
+    optic.renderOrder = 9;
+    ring(cell, this.iron,20.5,2.65,0,0,0);
+    ring(cell, this.gold,19,1.05,0,0,2);
+    ring(cell, this.brass,22.5,1.35,0,0,0);
+    const glint = this.glass('Silver glint', PALETTE.cobaltFoam, 0.78);
+    ring(cell, glint,15,0.85,0,0,5.2,0.92,16).rotation.z = 1.81;
+    ring(cell, glint,16,0.42,0,0,5,0.52,10).rotation.z = -1.16;
+    for (let i = 0; i < 24; i++) {
+      const a = i*TAU/24;
+      gem(cell, this.gold, 21.1*Math.cos(a),21.1*Math.sin(a),2.75,0.74,i%3 ? 1 : 1.8)
+        .rotation.z = a - Math.PI/2;
     }
-
-    const goldFocusRingGeo = this.trackGeo(new THREE.RingGeometry(0.86, 0.96, 28));
-    goldFocusRingGeo.scale(rx, ry, 1);
-    const goldFocusRing = new THREE.Mesh(goldFocusRingGeo, this.goldRimMat);
-    goldFocusRing.position.z = 4.5;
-    this.rainbowHaloGroup.add(goldFocusRing);
-
-    this.artGroup.add(this.rainbowHaloGroup);
-
+    for (const d of sides) {
+      gem(cell, this.gold,0,d*22,3, 5.3,6.8,2.4);
+      gem(cell, this.iron,0,d*22,5, 2.7,4.2,2);
+      for (const s of sides) {
+        cord(cell, this.gold, 0.86, [[0,d*23,3],[s*6,d*24,2],[s*11,d*19,2],[s*9,d*18,3]], 10);
+      }
+    }
+    bake(cell);
+    for (let i = 0; i < spectrum.length; i++) {
+      const mat = this.glass('Spectral arc', spectrum[i], 1.65);
+      const a = TAU*i/spectrum.length;
+      ring(this.halo, mat,25,1.25,0,0,0,1.15,16).rotation.z = a;
+      ring(this.halo, mat,16.8,0.8,0,0,5,1.08,14).rotation.z = a+1.4;
+    }
+    bake(this.halo);
     this.setFocused(options.focused ?? false);
   }
 
   setFocused(focused: boolean): void {
-    this.isFocused = Boolean(focused);
-    this.rainbowHaloGroup.visible = this.isFocused;
-
-    this.lensCrystalMat.uniforms.uPrismBoost.value = this.isFocused ? 1.85 : 0.85;
-    this.lensCrystalMat.uniforms.uGoldGlow.value = this.isFocused ? 0.85 : 0.12;
-    this.goldRimMat.uniforms.uIntensity.value = this.isFocused ? 1.9 : 0.95;
-
-    this.greyRig.fillBar.visible = this.isFocused;
-    this.greyRig.fillBar.scale.set(1, 1, 1);
+    this.halo.visible = this.greyRig.bar.visible = Boolean(focused);
+    this.lens.emissiveIntensity = focused ? 1.14 : 0.28;
+    this.gold.emissiveIntensity = focused ? 0.7 : 0.12;
   }
 
   override update(time: number): void {
     super.update(time);
-    if (this.isFocused) {
-      this.rainbowHaloGroup.rotation.z = time * 0.48;
-      const pulse = 1 + 0.055 * Math.sin(time * 5.2);
-      this.rainbowHaloGroup.scale.set(pulse, pulse, 1);
-    }
+    this.halo.rotation.set(0.21*Math.cos(time*1.6), 0.24*Math.sin(time*1.6), time*0.9);
   }
 }
 
@@ -1200,126 +757,61 @@ export function createLensMesh(options?: LensPropOptions): LensProp {
   return new LensPropImpl(options);
 }
 
-// ===========================================================================
-// 5. VENETIAN LION / SCALLOP-SHELL COPPER-COBALT FOUNTAIN (createFountainMesh)
-// ===========================================================================
-
 class FountainPropImpl extends VitreumPropBase implements FountainProp {
-  private readonly waterTongue: THREE.Mesh;
-  private readonly spoutWaterMat: TypedShaderMaterial<WaterStreamUniforms>;
+  private readonly water = createWaterStreamMaterial({
+    flowDir: [1,0], flowSpeed: 2.1, foamAmount: 0.93, opacity: 0.95, side: THREE.FrontSide,
+  });
+  private readonly jet: THREE.Mesh;
+  private readonly drop: THREE.Mesh;
 
   constructor(options: FountainPropOptions = {}) {
     const size = options.size ?? 34;
-    const phase = options.phase ?? getVisualPhase();
-    super('VitreumFountainProp', size, size, 'SPOUT', PALETTE.cobaltWater, phase, true);
-
-    const s = size / 34;
-    const copperMat = this.trackMat(
-      createVenetianMetalMaterial(PALETTE.urushiBronze, PALETTE.amberHoneyGlow, phase),
-    );
-    const cobaltGlassMat = this.trackMat(
-      createGlassShardMaterial({
-        phase,
-        preset: 'cobalt',
-        bevelWidth: 0.1,
-        opacity: 0.9,
-      }),
-    );
-    const goldAccentMat = this.trackMat(
-      createKintsugiSeamMaterial({ phase, intensity: 1.05, flowSpeed: 1.0 }),
-    );
-    this.spoutWaterMat = this.trackMat(
-      createWaterStreamMaterial({
-        phase,
-        flowDir: [1.0, 0.0],
-        flowSpeed: 2.1,
-        foamAmount: 0.9,
-        opacity: 0.94,
-      }),
-    );
-
-    // 1. 7-Ribbed Venetian Scallop Shell (Istiridye) Cobalt-Copper Backplate
-    const shellShape = new THREE.Shape();
-    const ribs = 7;
-    shellShape.moveTo(-14 * s, -6 * s);
-    for (let i = 0; i <= ribs * 4; i++) {
-      const t = i / (ribs * 4);
-      const ang = Math.PI * 0.58 + t * Math.PI * 0.84; // Fanned rear crest
-      const scallop = 15.5 + 2.8 * Math.abs(Math.sin(t * ribs * Math.PI));
-      shellShape.lineTo(Math.cos(ang) * scallop * s, Math.sin(ang) * scallop * s);
+    super('VitreumFountainProp', size,size,'SPOUT', PALETTE.cobaltWater, options.phase, true);
+    this.artGroup.scale.set(size/34,size/34,1);
+    // The usual downward stream leaves the lion upright in the workshop.
+    const head = group(this.artGroup, 'San Marco');
+    head.rotation.z = Math.PI/2;
+    const stone = this.metal('Istrian limestone', 0xbaa888, 0.03, 0.82);
+    stone.clearcoat = 0;
+    const copper = this.metal('Hammered copper', 0xe1874a, 0.73,0.3);
+    const turquoise = this.glass('Waterline', 0x59dfff, 1.4);
+    const fan: XY[] = [[-10,-11]];
+    for (let i = 0; i <= 54; i++) {
+      const a = Math.PI*(1.12 - 1.24*i/54);
+      const r = 15.4 + 1.5*Math.sin(Math.PI*i/6)**2;
+      fan.push([r*Math.cos(a), r*Math.sin(a)]);
     }
-    shellShape.lineTo(9 * s, 9 * s);
-    shellShape.lineTo(9 * s, -9 * s);
-    shellShape.closePath();
-
-    const shellGeo = this.trackGeo(
-      new THREE.ExtrudeGeometry(shellShape, {
-        depth: 4,
-        bevelEnabled: true,
-        bevelSize: 0.9,
-        bevelThickness: 0.9,
-        bevelSegments: 2,
-      }),
-    );
-    const shellMesh = new THREE.Mesh(shellGeo, cobaltGlassMat);
-    shellMesh.position.z = -1.5;
-    this.artGroup.add(shellMesh);
-
-    // Copper radial ribs across the scallop shell
-    for (let r = -2; r <= 2; r++) {
-      const ribGeo = this.trackGeo(new THREE.BoxGeometry(12 * s, 1.4 * s, 2.2));
-      const rib = new THREE.Mesh(ribGeo, copperMat);
-      const a = Math.PI + r * 0.34;
-      rib.position.set(Math.cos(a) * 7 * s, Math.sin(a) * 7 * s, 3.2);
-      rib.rotation.z = a;
-      this.artGroup.add(rib);
+    fan.push([10,-11]);
+    plate(head, stone, fan, -4,4,0.65);
+    for (let i = -4; i <= 4; i++) {
+      const a = i*0.415;
+      cord(head, this.brass,0.6, [[0,-6,0],[9*Math.sin(a),8*Math.cos(a),1],
+        [15.8*Math.sin(a),15.8*Math.cos(a),1]],8);
     }
-
-    // 2. Sculpted Venetian Lion-Mask Boss & Mane Relief
-    const maneGeo = this.trackGeo(new THREE.CylinderGeometry(9.5 * s, 11.2 * s, 6, 8));
-    maneGeo.rotateX(Math.PI * 0.5);
-    const maneMesh = new THREE.Mesh(maneGeo, copperMat);
-    maneMesh.position.set(-1.5 * s, 0, 3.8);
-    this.artGroup.add(maneMesh);
-
-    // Lion brow & cheek plates
-    for (const side of [-1, 1] as const) {
-      const browGeo = this.trackGeo(new THREE.SphereGeometry(4.0 * s, 10, 8));
-      browGeo.scale(1.2, 0.75, 0.65);
-      const brow = new THREE.Mesh(browGeo, copperMat);
-      brow.position.set(1.5 * s, side * 5.2 * s, 6.2);
-      this.artGroup.add(brow);
+    bead(head, this.iron,0,1,2, 12,12,3);
+    for (let i = 0; i < 15; i++) {
+      const a = TAU*i/15;
+      feather(head, i%2 ? copper : this.brass,3.5,10,2,3,
+        -Math.sin(a)*4,1+Math.cos(a)*4,4,a);
     }
-
-    // 3. Fluted Copper Pouring Mouth & Graceful Directional Chevron Lip (+X)
-    const nozzleGeo = this.trackGeo(new THREE.CylinderGeometry(3.8 * s, 5.4 * s, 13 * s, 12));
-    nozzleGeo.rotateZ(-Math.PI * 0.5);
-    const nozzleMesh = new THREE.Mesh(nozzleGeo, copperMat);
-    nozzleMesh.position.set(8.5 * s, 0, 5.2);
-    this.artGroup.add(nozzleMesh);
-
-    // Elegant gilded directional chevron crest on nozzle mouth so jet direction is unmistakable
-    const chevronShape = new THREE.Shape();
-    chevronShape.moveTo(9 * s, 5.6 * s);
-    chevronShape.lineTo(18.5 * s, 0);
-    chevronShape.lineTo(9 * s, -5.6 * s);
-    chevronShape.lineTo(12.2 * s, 0);
-    chevronShape.closePath();
-    const chevronGeo = this.trackGeo(new THREE.ShapeGeometry(chevronShape));
-    const chevronMesh = new THREE.Mesh(chevronGeo, goldAccentMat);
-    chevronMesh.position.z = 8.8;
-    this.artGroup.add(chevronMesh);
-
-    // Glistening Cobalt Water Jet Tongue emerging from the lion's mouth
-    const tongueGeo = this.trackGeo(new THREE.ConeGeometry(3.6 * s, 11 * s, 12));
-    tongueGeo.rotateZ(-Math.PI * 0.5);
-    this.waterTongue = new THREE.Mesh(tongueGeo, this.spoutWaterMat);
-    this.waterTongue.position.set(15.5 * s, 0, 5.4);
-    this.artGroup.add(this.waterTongue);
-
-    if (options.dir !== undefined) {
-      this.setDirection(options.dir);
+    bead(head, this.brass,0,2,6, 8,8.7,5);
+    for (const d of sides) {
+      bead(head, copper,d*7.1,7.4,7, 2.8,3.1,1.4);
+      bead(head, this.iron,d*7.1,7.4,8.2, 1.5,1.9,0.85);
+      bead(head, this.iron,d*3.5,3.1,10, 2.9,2,1.1);
+      gem(head, turquoise,d*3.6,3.1,11.2, 1.9,1.1,1).rotation.z = d*0.26;
+      cord(head, this.gold,1, [[d*0.8,4,11],[d*4,6,11],[d*7,5.7,10]],8);
+      bead(head, this.gold,d*2.6,-2,10, 3.9,3,2.4);
     }
+    gem(head, this.iron,0,0.2,12.4, 3,2.2,1.4);
+    cord(head, copper,3.6, [[0,-5,8],[0,-7,12],[0,-10,14],[0,-14,14]]);
+    for (const y of [-9,-13]) ring(head, this.gold,3.85,0.8,0,y,14,TAU,20).rotation.x = 1.12;
+    plate(head, this.gold, [[-5,-11],[0,-14],[5,-11],[0,-17]],17.8,0.8,0.35);
+    bake(head);
+    this.jet = mesh(head, new THREE.CylinderGeometry(2.9,1.25,9,14), this.water, 0,-17,14);
+    this.jet.renderOrder = 9;
+    this.drop = bead(head, turquoise,0,-20,15, 0.95,1.8,1);
+    this.setDirection(options.dir ?? 0);
   }
 
   setDirection(dir: Dir, yDown = false): void {
@@ -1328,8 +820,11 @@ class FountainPropImpl extends VitreumPropBase implements FountainProp {
 
   override update(time: number): void {
     super.update(time);
-    const surge = 1 + 0.08 * Math.sin(time * 9.0);
-    this.waterTongue.scale.set(surge, 0.94 + 0.08 * Math.cos(time * 9.0), 1);
+    syncVitreumMaterials([this.water], { time, phase: this.currentPhase });
+    this.jet.scale.y = 1 + 0.12*Math.sin(time*9);
+    const t = (time*2.8)%1;
+    this.drop.position.y = -16 - t*8;
+    this.drop.scale.x = Math.sin(t*Math.PI);
   }
 }
 
@@ -1337,161 +832,94 @@ export function createFountainMesh(options?: FountainPropOptions): FountainProp 
   return new FountainPropImpl(options);
 }
 
-// ===========================================================================
-// 6. AMBER-CRYSTAL ALCHEMIST BOMB WITH PULSING EMBER HEART (createBombMesh)
-// ===========================================================================
-
 class BombPropImpl extends VitreumPropBase implements BombProp {
-  private fuseProgress = 0;
-  private isDefused = false;
-  private readonly fuseCurve: THREE.CubicBezierCurve3;
-  private readonly sparkStar: THREE.Mesh;
-  private readonly emberCore: THREE.Mesh;
-  private readonly emberHalo: THREE.Mesh;
-  private readonly shellGlassMat: TypedShaderMaterial<GlassShardUniforms>;
-  private readonly coreFireMat: TypedShaderMaterial<AmberExplosionUniforms>;
-  private readonly innerMagmaMat: TypedShaderMaterial<LavaHazardUniforms>;
+  private readonly amber = this.glass('Baltic amber', 0xff8d12, 0.35, 0.48);
+  private readonly ember = this.glass('Ember', 0xff5116, 1.45);
+  private readonly core = group(this.artGroup, 'Ember heart');
+  private readonly spark = group(this.artGroup, 'Burning tip');
+  private readonly wick = new THREE.CubicBezierCurve3(
+    new THREE.Vector3(0,13,1), new THREE.Vector3(0,20,1),
+    new THREE.Vector3(9,15,2), new THREE.Vector3(11,21,2),
+  );
+  private readonly strands: THREE.TubeGeometry[] = [];
+  private progress = 0;
+  private defused = false;
 
   constructor(options: BombPropOptions = {}) {
     const r = options.radius ?? (options.mega ? 16 : 12);
-    const size = r * 2.2;
-    const phase = options.phase ?? getVisualPhase();
-    super('VitreumBombProp', size, size, options.mega ? 'MEGA BOMB' : 'BOMB', PALETTE.amberTime, phase);
-
-    const brassMat = this.trackMat(
-      createVenetianMetalMaterial(PALETTE.urushiBronze, PALETTE.kintsugiGold, phase),
-    );
-    const ironMat = this.trackMat(
-      createVenetianMetalMaterial(PALETTE.leadCameFrame, PALETTE.leadPewterBevel, phase),
-    );
-    this.shellGlassMat = this.trackMat(
-      createGlassShardMaterial({
-        phase,
-        preset: 'amber',
-        prismBoost: 0.42,
-        opacity: 0.72,
-      }),
-    );
-    this.coreFireMat = this.trackMat(
-      createAmberExplosionMaterial({
-        phase,
-        progress: 0.25,
-        intensity: 1.25,
-      }),
-    );
-    this.innerMagmaMat = this.trackMat(
-      createLavaHazardMaterial({
-        phase,
-        boilSpeed: 1.8,
-        heatIntensity: 1.15,
-      }),
-    );
-
-    // 1. Pulsing Ember Heart suspended inside the glass orb
-    const coreGeo = this.trackGeo(new THREE.OctahedronGeometry(r * 0.46, 1));
-    this.emberCore = new THREE.Mesh(coreGeo, this.innerMagmaMat);
-    this.artGroup.add(this.emberCore);
-
-    const haloGeo = this.trackGeo(new THREE.CircleGeometry(r * 0.78, 18));
-    this.emberHalo = new THREE.Mesh(haloGeo, this.coreFireMat);
-    this.emberHalo.position.z = 1.5;
-    this.artGroup.add(this.emberHalo);
-
-    // 2. Faceted Blown Amber-Crystal Outer Sphere + Crossed Meridian Iron Straps
-    const orbGeo = this.trackGeo(new THREE.IcosahedronGeometry(r, 2));
-    orbGeo.scale(1, 1, 0.65);
-    const orbMesh = new THREE.Mesh(orbGeo, this.shellGlassMat);
-    orbMesh.position.z = 2.0;
-    this.artGroup.add(orbMesh);
-
-    const strapGeo = this.trackGeo(new THREE.TorusGeometry(r * 1.02, Math.max(1.1, r * 0.085), 8, 24));
-    const strapA = new THREE.Mesh(strapGeo, ironMat);
-    strapA.rotation.z = Math.PI * 0.25;
-    strapA.position.z = 2.5;
-    this.artGroup.add(strapA);
-
-    const strapB = new THREE.Mesh(strapGeo, ironMat);
-    strapB.rotation.z = -Math.PI * 0.25;
-    strapB.position.z = 2.5;
-    this.artGroup.add(strapB);
-
-    // 3. Top Braided Brass Collar & S-Curved Fuse Cord + Spark Star
-    const collarGeo = this.trackGeo(
-      new THREE.CylinderGeometry(r * 0.28, r * 0.36, r * 0.35, 10),
-    );
-    const collarMesh = new THREE.Mesh(collarGeo, brassMat);
-    collarMesh.position.set(0, r * 0.98, 3.0);
-    this.artGroup.add(collarMesh);
-
-    this.fuseCurve = new THREE.CubicBezierCurve3(
-      new THREE.Vector3(0, r * 1.12, 3.5),
-      new THREE.Vector3(r * 0.35, r * 1.55, 3.5),
-      new THREE.Vector3(r * 0.85, r * 1.35, 3.5),
-      new THREE.Vector3(r * 0.98, r * 1.72, 3.5),
-    );
-    const fuseGeo = this.trackGeo(new THREE.TubeGeometry(this.fuseCurve, 14, Math.max(0.9, r * 0.075), 6, false));
-    const fuseMesh = new THREE.Mesh(fuseGeo, brassMat);
-    this.artGroup.add(fuseMesh);
-
-    const sparkGeo = this.trackGeo(new THREE.OctahedronGeometry(Math.max(2.6, r * 0.24), 0));
-    const sparkMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: PALETTE.incandescentGoldCore,
-        transparent: true,
-        opacity: 0.95,
-      }),
-    );
-    this.sparkStar = new THREE.Mesh(sparkGeo, sparkMat);
-    this.artGroup.add(this.sparkStar);
-
+    super('VitreumBombProp', 2.2*r,2.2*r, options.mega ? 'MEGA BOMB' : 'BOMB',
+      PALETTE.amberTime, options.phase);
+    this.artGroup.scale.set(r/12,r/12,1);
+    const cage = group(this.artGroup, 'Armillary cage');
+    const coal = this.glass('Fossil resin', 0x9c3309);
+    bead(cage, coal, 0,0,-4, 10.8,10.8,5);
+    mesh(cage, new THREE.SphereGeometry(11.6,28,18), this.amber).renderOrder = 9;
+    ring(cage, this.iron,11.95,1,0,0,0);
+    ring(cage, this.gold,12,0.45,0,0,1);
+    for (const d of sides) {
+      ring(cage, this.brass,12,1.08,0,0,0).rotation.y = d*0.92;
+      ring(cage, this.gold,12.65,0.55,0,0,0).rotation.y = d*0.92;
+      bead(cage, this.gold, d*7.2,-2,10,1.25);
+    }
+    ring(cage, this.gold,12.1,0.8,0,0,0).rotation.x = 1.32;
+    if (options.mega) {
+      ring(cage, this.brass,12,0.76,0,0,0).rotation.x = -1.04;
+      for (const d of sides) gem(cage, this.gold, d*12,0,2, 2.7,3.6,2);
+    }
+    lathe(cage, this.brass, [[4,10],[4.4,11],[3.1,12],[3.5,14],[0,14]],24);
+    for (const y of [11,13.8]) ring(cage,this.gold,3.6,0.7,0,y,0,TAU,20).rotation.x = Math.PI/2;
+    bake(cage);
+    gem(this.core, this.ember,0,0,0, 6.4,8,6.4);
+    gem(this.core, this.ember,0,0,0, 6.4,8,6.4).rotation.z = Math.PI/4;
+    bake(this.core);
+    this.core.position.z = 3;
+    const steps = 32;
+    for (let i = 0; i < 3; i++) {
+      const path: THREE.Vector3[] = [];
+      for (let j = 0; j <= steps; j++) {
+        const p = this.wick.getPointAt(j/steps), tangent = this.wick.getTangentAt(j/steps);
+        const a = TAU*(i/3 + 3*j/steps);
+        path.push(p.addScaledVector(new THREE.Vector3(-tangent.y,tangent.x,0),0.55*Math.cos(a)));
+        p.z += 0.55*Math.sin(a);
+      }
+      const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path),steps,0.55,6);
+      mesh(this.artGroup, tube, [this.gold,this.iron,this.brass][i]);
+      this.strands.push(tube);
+    }
+    const white = this.glass('Spark', PALETTE.incandescentGoldCore, 2.1);
+    star(this.spark,white,4.2,8,0);
+    for (const d of sides) gem(this.spark,this.ember,d*3.5,3,0,0.6,1.4);
+    bake(this.spark);
     this.setFuseProgress(0);
   }
 
   setDefused(defused: boolean): void {
-    this.isDefused = Boolean(defused);
-    this.sparkStar.visible = !this.isDefused;
-    this.emberHalo.visible = !this.isDefused;
-    this.innerMagmaMat.uniforms.uHeatIntensity.value = this.isDefused ? 0.25 : 1.1 + this.fuseProgress * 1.4;
+    this.defused = Boolean(defused);
+    this.spark.visible = !this.defused;
+    this.amber.color.copy(this.defused ? PALETTE.leadPewterBevel : this.amber.emissive);
+    this.setFuseProgress(this.progress);
   }
 
   setFuseProgress(progress01: number): void {
-    this.fuseProgress = clamp01(progress01);
-    const p = this.fuseProgress;
-
-    // Spark travels from fuse tip (t = 1) down into the brass collar (t = 0)
-    const tipPos = this.fuseCurve.getPoint(1 - p);
-    this.sparkStar.position.copy(tipPos);
-
-    if (!this.isDefused) {
-      this.innerMagmaMat.uniforms.uHeatIntensity.value = 1.05 + 1.65 * p;
-      this.innerMagmaMat.uniforms.uBoilSpeed.value = 1.6 + 4.5 * p;
-      this.coreFireMat.uniforms.uIntensity.value = 1.1 + 1.35 * p;
-      this.coreFireMat.uniforms.uProgress.value = 0.22 + 0.58 * p;
-      this.shellGlassMat.uniforms.uCrackAmount.value = Math.max(0, (p - 0.35) / 0.65) * 0.85;
-      this.shellGlassMat.uniforms.uGoldGlow.value = p * 0.75;
+    const p = this.progress = clamp01(progress01);
+    this.wick.getPointAt(1-p, this.spark.position);
+    for (const strand of this.strands) {
+      strand.setDrawRange(0, Math.ceil((1-p)*32)*6*6);
     }
-
-    this.greyRig.fillBar.visible = p > 0.01 && !this.isDefused;
-    this.greyRig.fillBar.scale.set(Math.max(0.01, p), Math.max(0.01, p), 1);
+    this.ember.emissiveIntensity = this.defused ? 0 : 1.18 + p*1.72;
+    this.amber.emissiveIntensity = this.defused ? 0 : 0.34 + p*0.52;
+    this.greyRig.bar.visible = !this.defused && p > 0.01;
+    this.greyRig.bar.scale.set(p,p,1);
   }
 
   override update(time: number): void {
     super.update(time);
-    if (this.isDefused) return;
-
-    const p = this.fuseProgress;
-    const heartFreq = 3.2 + p * 14.0;
-    const beat = 1 + (0.12 + 0.24 * p) * (0.5 + 0.5 * Math.sin(time * heartFreq));
-    this.emberCore.scale.set(beat, beat, beat);
-    this.emberCore.rotation.y = time * 1.8;
-    this.emberCore.rotation.z = time * 1.2;
-
-    const haloBeat = 0.85 + 0.3 * p + 0.14 * Math.sin(time * heartFreq);
-    this.emberHalo.scale.set(haloBeat, haloBeat, 1);
-
-    this.sparkStar.rotation.z = time * 9.5;
-    const sparkFlicker = 0.8 + 0.35 * Math.sin(time * 28.0);
-    this.sparkStar.scale.set(sparkFlicker, sparkFlicker, sparkFlicker);
+    if (this.defused) return;
+    const p = this.progress;
+    this.core.rotation.set(time*0.7,time*1.8,time*1.15);
+    this.core.scale.setScalar(0.93 + 0.13*Math.sin(time*6 + 8*p) + 0.1*p);
+    this.spark.rotation.z = time*7;
+    this.spark.scale.setScalar(0.89 + 0.22*Math.sin(time*23));
   }
 }
 
@@ -1499,184 +927,79 @@ export function createBombMesh(options?: BombPropOptions): BombProp {
   return new BombPropImpl(options);
 }
 
-// ===========================================================================
-// 7. ARMORED CATHEDRAL VAULT / CRYSTAL LOCK (createVaultMesh)
-// ===========================================================================
+function chamfer(x: number, y: number, c: number): XY[] {
+  return [[-x+c,-y],[x-c,-y],[x,-y+c],[x,y-c],[x-c,y],[-x+c,y],[-x,y-c],[-x,-y+c]];
+}
 
 class VaultPropImpl extends VitreumPropBase implements VaultProp {
-  private crackRatio = 0;
-  private readonly oculusGlassMat: TypedShaderMaterial<GlassShardUniforms>;
-  private readonly relicSeamMat: TypedShaderMaterial<KintsugiSeamUniforms>;
-  private readonly crackLinesGroup = new THREE.Group();
-  private readonly crackLineMat: THREE.LineBasicMaterial;
-  private readonly strapsGroup = new THREE.Group();
+  private readonly door = group(this.artGroup, 'Reliquary');
+  private readonly wheel = group(this.artGroup, 'Combination collar');
+  private readonly fissures = group(this.artGroup, 'Fractures');
+  private readonly relic = this.glass('Relic light', PALETTE.kintsugiHotSolder, 0.65);
+  private crack = 0;
 
   constructor(options: VaultPropOptions = {}) {
-    const w = options.width ?? 96;
-    const h = options.height ?? 96;
-    const isLock = options.isCrystalLock ?? false;
-    const phase = options.phase ?? getVisualPhase();
-    super(
-      'VitreumVaultProp',
-      w,
-      h,
-      isLock ? 'LOCK' : 'VAULT',
-      isLock ? PALETTE.crystalClear : PALETTE.leadPewterBevel,
-      phase,
-    );
-
-    const hw = w * 0.48;
-    const hh = h * 0.48;
-    const minDim = Math.min(w, h);
-
-    const armorMat = this.trackMat(
-      createVenetianMetalMaterial(PALETTE.leadCameFrame, PALETTE.leadPewterBevel, phase),
-    );
-    const bronzeMat = this.trackMat(
-      createVenetianMetalMaterial(PALETTE.urushiBronze, PALETTE.kintsugiGold, phase),
-    );
-    this.oculusGlassMat = this.trackMat(
-      createGlassShardMaterial({
-        phase,
-        preset: isLock ? 'crystal' : 'obsidian',
-        prismBoost: isLock ? 0.95 : 0.25,
-        opacity: isLock ? 0.86 : 0.94,
-      }),
-    );
-    this.relicSeamMat = this.trackMat(
-      createKintsugiSeamMaterial({ phase, intensity: 1.15, flowSpeed: 0.9 }),
-    );
-
-    // 1. Chamfered Gothic Coffer Body
-    const cofferShape = new THREE.Shape();
-    const ch = Math.min(8, minDim * 0.12);
-    cofferShape.moveTo(-hw + ch, -hh);
-    cofferShape.lineTo(hw - ch, -hh);
-    cofferShape.lineTo(hw, -hh + ch);
-    cofferShape.lineTo(hw, hh - ch);
-    cofferShape.lineTo(hw - ch, hh);
-    cofferShape.lineTo(-hw + ch, hh);
-    cofferShape.lineTo(-hw, hh - ch);
-    cofferShape.lineTo(-hw, -hh + ch);
-    cofferShape.closePath();
-
-    const cofferGeo = this.trackGeo(
-      new THREE.ExtrudeGeometry(cofferShape, {
-        depth: 8,
-        bevelEnabled: true,
-        bevelSize: 1.4,
-        bevelThickness: 1.4,
-        bevelSegments: 2,
-      }),
-    );
-    cofferGeo.translate(0, 0, -4);
-    const cofferMesh = new THREE.Mesh(cofferGeo, this.oculusGlassMat);
-    this.artGroup.add(cofferMesh);
-
-    // 2. Central Crystal Rose Oculus Window revealing a captive Golden Chalice silhouette
-    const windowR = minDim * 0.29;
-    const windowGlassMat = this.trackMat(
-      createGlassShardMaterial({
-        phase,
-        preset: 'crystal',
-        prismBoost: 0.85,
-        opacity: 0.72,
-      }),
-    );
-    const windowGeo = this.trackGeo(new THREE.CircleGeometry(windowR, 20));
-    const windowMesh = new THREE.Mesh(windowGeo, windowGlassMat);
-    windowMesh.position.z = 4.6;
-    this.artGroup.add(windowMesh);
-
-    // Captive golden relic gleam behind the leaded glass oculus
-    const relicGeo = this.trackGeo(new THREE.OctahedronGeometry(windowR * 0.48, 0));
-    relicGeo.scale(0.85, 1.3, 0.4);
-    const relicMesh = new THREE.Mesh(relicGeo, this.relicSeamMat);
-    relicMesh.position.z = 5.0;
-    this.artGroup.add(relicMesh);
-
-    // 3. Riveted Iron Cross-Straps, Corner Buttresses & Ruby/Crystal Keystone Seal
-    const hStrapGeo = this.trackGeo(new THREE.BoxGeometry(w * 0.94, Math.max(5, minDim * 0.09), 3));
-    const vStrapGeo = this.trackGeo(new THREE.BoxGeometry(Math.max(5, minDim * 0.09), h * 0.94, 3));
-    const hStrap = new THREE.Mesh(hStrapGeo, armorMat);
-    const vStrap = new THREE.Mesh(vStrapGeo, armorMat);
-    hStrap.position.z = 5.8;
-    vStrap.position.z = 5.8;
-    this.strapsGroup.add(hStrap, vStrap);
-
-    const oculusRimGeo = this.trackGeo(new THREE.TorusGeometry(windowR, Math.max(2, minDim * 0.035), 8, 24));
-    const oculusRim = new THREE.Mesh(oculusRimGeo, bronzeMat);
-    oculusRim.position.z = 6.4;
-    this.strapsGroup.add(oculusRim);
-
-    const keystoneMat = this.trackMat(
-      createGlassShardMaterial({
-        phase,
-        preset: isLock ? 'ruby' : 'gold',
-        goldGlow: 0.45,
-      }),
-    );
-    const keystoneGeo = this.trackGeo(new THREE.OctahedronGeometry(Math.max(5, minDim * 0.11), 0));
-    const keystone = new THREE.Mesh(keystoneGeo, keystoneMat);
-    keystone.position.z = 8.2;
-    this.strapsGroup.add(keystone);
-
-    this.artGroup.add(this.strapsGroup);
-
-    // 4. Branching 3D Stress Fracture Overlay (grows outward with setCracked(0..1))
-    this.crackLineMat = this.trackMat(
-      new THREE.LineBasicMaterial({
-        color: PALETTE.kintsugiGlint,
-        transparent: true,
-        opacity: 0,
-      }),
-    );
-    const crackSegments: number[] = [];
-    const rays = 8;
-    for (let i = 0; i < rays; i++) {
-      const a = (i / rays) * Math.PI * 2 + 0.24;
-      const midX = Math.cos(a + 0.14) * hw * 0.48;
-      const midY = Math.sin(a + 0.14) * hh * 0.48;
-      const tipX = Math.cos(a - 0.08) * hw * 0.92;
-      const tipY = Math.sin(a - 0.08) * hh * 0.92;
-      crackSegments.push(0, 0, 9.2, midX, midY, 9.2);
-      crackSegments.push(midX, midY, 9.2, tipX, tipY, 9.2);
-      // Secondary fork
-      crackSegments.push(
-        midX,
-        midY,
-        9.2,
-        midX + Math.cos(a + 0.65) * hw * 0.34,
-        midY + Math.sin(a + 0.65) * hh * 0.34,
-        9.2,
-      );
+    const w = options.width ?? 96, h = options.height ?? 96, lock = options.isCrystalLock;
+    super('VitreumVaultProp', w,h, lock ? 'LOCK' : 'VAULT',
+      lock ? PALETTE.crystalClear : PALETTE.leadPewterBevel, options.phase);
+    // Tall shutters share the lock, but never stretch the circular dial.
+    const s = Math.min(w,h)/96, x = w/(2*s)-2, y = h/(2*s)-2;
+    this.artGroup.scale.set(s,s,1);
+    const face = this.door;
+    const stone = this.metal('Polished obsidian', 0x14192b, 0.25, 0.25);
+    const enamel = this.glass('Seal enamel', lock ? 0x38bfe6 : 0x813135, 0.35);
+    plate(face, this.brass, chamfer(x,y,8), -6,8,1.7);
+    plate(face, this.iron, chamfer(x-4,y-4,6), 2,3,1.1);
+    plate(face, stone, chamfer(x-9,y-9,6), 5,2,1);
+    for (const d of sides) {
+      for (const t of sides) {
+        const u = x*d, v = y*t;
+        const bracket: XY[] = [[22,1],[8,1],[1,8],[1,22],[7,17],[8,10],[17,7]];
+        plate(face, this.gold, bracket.map(([a,b]) => [u-d*a,v-t*b]), 5,4,0.9);
+        for (const [a,b] of [[13,4],[4,13]]) bead(face,this.brass,u-d*a,v-t*b,10,2.35);
+        cord(face, this.brass,1.6, [[d*31,0,8],[d*29,t*(y-24),8],[0,t*(y-7),8]]);
+        cord(face, enamel,1.1, [[d*22,0,8],[d*20,t*(y-26),8],[0,t*(y-12),8]]);
+      }
+      cord(face,this.relic,0.96, [[0,d*15,8],[0,d*25,8],[0,d*(y-7),8]],5);
+      gem(face,this.gold,0,d*(y-12),9, 4.4,8,2);
     }
-    const crackGeo = this.trackGeo(new THREE.BufferGeometry());
-    crackGeo.setAttribute('position', new THREE.Float32BufferAttribute(crackSegments, 3));
-    const crackLines = new THREE.LineSegments(crackGeo, this.crackLineMat);
-    this.crackLinesGroup.add(crackLines);
-    this.artGroup.add(this.crackLinesGroup);
-
+    ring(face,this.brass,26.7,2.7,0,0,9);
+    ring(face,this.relic,21.4,1.6,0,0,10);
+    gear(this.wheel,this.gold,25,14.5,14,11,3.5);
+    for (let i = 0; i < 7; i++) {
+      const a = (i+0.16)*TAU/7;
+      bead(this.wheel,this.iron,18*Math.cos(a),18*Math.sin(a),15.2,1.55);
+    }
+    bead(face,enamel,0,0,12,14,14,5);
+    ring(face,this.brass,13.5,1.5,0,0,14);
+    bead(face,stone,0,3,17,4.6,4.6,1.7);
+    plate(face,stone,[[-1.6,2],[1.6,2],[3.6,-7],[-3.6,-7]],16.7,1.2,0.4);
+    bake(face);
+    bake(this.wheel);
+    for (let i = 0; i < 7; i++) {
+      const a = i*TAU/7 + 0.2;
+      const line = (r: number, b: number, z: number): XYZ =>
+        [r*x*Math.cos(a+b), r*y*Math.sin(a+b),z];
+      const fork = line(0.7,-0.04,14);
+      cord(this.fissures,this.relic,1.13,[line(0.49,0,14),line(0.6,0.11,14),fork,
+        line(0.84,0.13,14),line(0.99,0.06,14)],8);
+      cord(this.fissures,this.relic,0.62,[fork,line(0.81,-0.12,14),line(0.89,-0.3,14)],5);
+    }
+    bake(this.fissures);
     this.setCracked(0);
   }
 
   setCracked(cracked01: number): void {
-    this.crackRatio = clamp01(cracked01);
-    const c = this.crackRatio;
+    const c = this.crack = clamp01(cracked01);
+    this.relic.emissiveIntensity = 0.65 + 2.45*c;
+    this.fissures.visible = this.greyRig.bar.visible = c > 0.01;
+    this.fissures.scale.set(0.68+0.32*c, 0.68+0.32*c, 1);
+    this.greyRig.bar.scale.x = Math.max(0.01,c);
+  }
 
-    this.oculusGlassMat.uniforms.uCrackAmount.value = c;
-    this.oculusGlassMat.uniforms.uGoldGlow.value = c * 0.85;
-    this.relicSeamMat.uniforms.uIntensity.value = 1.0 + c * 1.45;
-
-    this.crackLinesGroup.visible = c > 0.02;
-    const reach = 0.2 + 0.8 * c;
-    this.crackLinesGroup.scale.set(reach, reach, 1);
-    this.crackLineMat.opacity = Math.min(1, c * 1.25);
-
-    this.strapsGroup.rotation.z = c * 0.045;
-
-    this.greyRig.fillBar.visible = c > 0.01;
-    this.greyRig.fillBar.scale.set(Math.max(0.01, c), 1, 1);
+  override update(time: number): void {
+    super.update(time);
+    this.wheel.rotation.z = time*0.19 + this.crack*1.8;
   }
 }
 
@@ -1684,379 +1007,383 @@ export function createVaultMesh(options?: VaultPropOptions): VaultProp {
   return new VaultPropImpl(options);
 }
 
-// ===========================================================================
-// 8. THE GLASS SOVEREIGN / KATEDRAL MUHAFIZI (createBossMesh)
-// ===========================================================================
-
-function normalizeBossHp(rawHp: number, maxIntHp: number): number {
-  if (!Number.isFinite(rawHp) || rawHp <= 0) return 0;
-  if (!Number.isInteger(rawHp) && rawHp <= 1) return clamp01(rawHp);
-  return clamp01(rawHp / maxIntHp);
+function normalizeBossHp(rawHp: number, maxIntHp: number) {
+  return clamp01(!Number.isInteger(rawHp) && rawHp <= 1 ? rawHp : rawHp/maxIntHp);
 }
 
 class BossPropImpl extends VitreumPropBase implements BossProp {
-  readonly parts: {
-    readonly crown: THREE.Group;
-    readonly shield: THREE.Group;
-    readonly heart: THREE.Group;
-    readonly scepter: THREE.Group;
-    readonly hand: THREE.Group;
+  readonly parts: BossProp['parts'] = {
+    crown: group(this.artGroup, 'Five cathedral spires', 25,212.5,24),
+    shield: group(this.artGroup, 'Seraph tower', -125,-62.5,33),
+    heart: group(this.artGroup, 'Solar orrery', -25,-62.5,34),
+    scepter: group(this.artGroup, 'Lunar crozier', -112.5,137.5,22),
+    hand: group(this.artGroup, 'Alchemist gauntlet', -100,25,28),
   };
-
-  private readonly mantleGroup = new THREE.Group();
-  private readonly roseHaloGroup = new THREE.Group();
-  private readonly crownGroup = new THREE.Group();
-  private readonly shieldGroup = new THREE.Group();
-  private readonly heartGroup = new THREE.Group();
-  private readonly scepterGroup = new THREE.Group();
-  private readonly handGroup = new THREE.Group();
-
-  private readonly mantleGlassMat: TypedShaderMaterial<GlassShardUniforms>;
-  private readonly roseHaloMat: TypedShaderMaterial<SolarBeamUniforms>;
-  private readonly shieldRubyMat: TypedShaderMaterial<GlassShardUniforms>;
-  private readonly shieldLavaMat: TypedShaderMaterial<LavaHazardUniforms>;
-  private readonly heartCrystalMat: TypedShaderMaterial<GlassShardUniforms>;
-  private readonly heartSolarMat: TypedShaderMaterial<SolarBeamUniforms>;
-  private readonly crownGoldMat: TypedShaderMaterial<GlassShardUniforms>;
-  private readonly kintsugiFiligreeMat: TypedShaderMaterial<KintsugiSeamUniforms>;
-  private readonly handAmberMat: TypedShaderMaterial<AmberExplosionUniforms>;
+  private readonly armor = group(this.artGroup, 'Cuirass');
+  private readonly halo = group(this.artGroup, 'Celestial dial', 22,132,-23);
+  private readonly skirt = group(this.armor, 'Pleated train', 9,-109,-4);
+  private readonly mask = group(this.armor, 'Moretta', 19,134,12);
+  private readonly wings: THREE.Group[] = [];
+  private readonly shieldPlates: THREE.Group[] = [];
+  private readonly socket = group(this.parts.heart, 'Recess');
+  private readonly gyro = group(this.socket, 'Armillary');
+  private readonly sun = group(this.parts.heart, 'Solar prism');
+  private readonly burst = group(this.parts.heart, 'Sunburst', 0,0,20);
+  private readonly crescent = group(this.parts.scepter, 'Crescent');
+  private readonly ember = group(this.parts.scepter, 'Suspended fire');
+  private readonly seams = group(this.armor, 'Kintsugi');
+  private readonly crownFault = group(this.parts.crown, 'Broken enamel');
+  private readonly cobalt = this.glass('Cobalt vitreous enamel',0x174386,0.19);
+  private readonly emerald = this.glass('Malachite glass',0x109883,0.26);
+  private readonly indigo = this.glass('Midnight glass',0x202452,0.15);
+  private readonly pale = this.glass('Mother of pearl',0xffebbc,0.24);
+  private readonly ruby = this.glass('Spinel',0xd31144,0.37);
+  private readonly eyes = this.glass('Garnet eyes',0xff5427,1.35);
+  private readonly shieldRuby = this.glass('Flashed ruby',0xed103c,0.36,0.7);
+  private readonly seal = this.glass('Wing seal',0xff3631,1.05);
+  private readonly heartLight = this.glass('Heliodor',0xffbb32,0.7);
+  private readonly ice = this.glass('Diamond',0x91edff,0.6);
+  private readonly fire = this.glass('Living fire',0xff5827,1.3);
+  private readonly diadem = this.metal('Royal gold',0xffcf64,0.88,0.2,0.2);
+  private readonly fracture = this.glass('Molten fracture',0xffbc61,1.6);
+  private stage = 1;
+  private hp = 1;
+  private shieldHp = 1;
+  private flash = 0;
+  private stress = 0;
+  private brokenAt = -Infinity;
 
   constructor(options: BossPropOptions = {}) {
-    const phase = options.phase ?? getVisualPhase();
-    super('VitreumGlassSovereignBoss', 310, 510, 'BOSS · SOVEREIGN', PALETTE.kintsugiGold, phase);
+    super('VitreumGlassSovereignBoss',310,510,'BOSS · SOVEREIGN', PALETTE.kintsugiGold, options.phase);
+    this.buildHalo();
+    this.buildMantle();
+    this.buildMask();
+    this.buildCrown();
+    this.buildHeart();
+    this.buildShield();
+    this.buildCrozier();
+    this.setBossVisualState(1,6,3,0,0,0);
+  }
 
-    const leadMat = this.trackMat(
-      createVenetianMetalMaterial(PALETTE.leadCameFrame, PALETTE.leadPewterBevel, phase),
-    );
-    const bronzeMat = this.trackMat(
-      createVenetianMetalMaterial(PALETTE.urushiBronze, PALETTE.kintsugiGold, phase),
-    );
-
-    this.mantleGlassMat = this.trackMat(
-      createGlassShardMaterial({
-        phase,
-        preset: 'cobalt',
-        prismBoost: 0.35,
-        opacity: 0.9,
-      }),
-    );
-    this.roseHaloMat = this.trackMat(
-      createSolarBeamMaterial({
-        phase,
-        intensity: 0.9,
-        prismDispersion: 0.95,
-        opacity: 0.72,
-      }),
-    );
-    this.shieldRubyMat = this.trackMat(
-      createGlassShardMaterial({
-        phase,
-        preset: 'ruby',
-        prismBoost: 0.3,
-        bevelWidth: 0.09,
-        opacity: 0.93,
-      }),
-    );
-    this.shieldLavaMat = this.trackMat(
-      createLavaHazardMaterial({
-        phase,
-        boilSpeed: 1.15,
-        heatIntensity: 1.2,
-      }),
-    );
-    this.heartCrystalMat = this.trackMat(
-      createGlassShardMaterial({
-        phase,
-        preset: 'crystal',
-        prismBoost: 1.4,
-        ior: 1.64,
-        opacity: 0.88,
-      }),
-    );
-    this.heartSolarMat = this.trackMat(
-      createSolarBeamMaterial({
-        phase,
-        intensity: 1.35,
-        prismDispersion: 1.25,
-      }),
-    );
-    this.crownGoldMat = this.trackMat(
-      createGlassShardMaterial({
-        phase,
-        preset: 'gold',
-        goldGlow: 0.65,
-        prismBoost: 0.55,
-        opacity: 0.95,
-      }),
-    );
-    this.kintsugiFiligreeMat = this.trackMat(
-      createKintsugiSeamMaterial({
-        phase,
-        intensity: 1.35,
-        flowSpeed: 1.3,
-      }),
-    );
-    this.handAmberMat = this.trackMat(
-      createAmberExplosionMaterial({
-        phase,
-        progress: 0.3,
-        intensity: 1.1,
-      }),
-    );
-
-    // -----------------------------------------------------------------------
-    // A. Cathedral Rose-Window Halo & Towering Art Nouveau Mantle Robes
-    // -----------------------------------------------------------------------
-    this.roseHaloGroup.position.set(15, 75, -14);
-    const outerRoseGeo = this.trackGeo(new THREE.RingGeometry(95, 142, 24));
-    const innerRoseGeo = this.trackGeo(new THREE.RingGeometry(48, 82, 16));
-    this.roseHaloGroup.add(
-      new THREE.Mesh(outerRoseGeo, this.roseHaloMat),
-      new THREE.Mesh(innerRoseGeo, this.kintsugiFiligreeMat),
-    );
-    for (let s = 0; s < 12; s++) {
-      const spokeGeo = this.trackGeo(new THREE.PlaneGeometry(138, 3.5));
-      const spoke = new THREE.Mesh(spokeGeo, leadMat);
-      spoke.rotation.z = (s / 12) * Math.PI;
-      spoke.position.z = 0.5;
-      this.roseHaloGroup.add(spoke);
+  private buildHalo() {
+    const p = this.halo;
+    for (const [radius, wire] of [[124,1.4],[116,2.8],[108,1],[90,1.5],[78,3]]) {
+      ring(p, radius === 116 ? this.brass : this.gold,radius,wire,0,0,0,TAU,96);
     }
-    this.artGroup.add(this.roseHaloGroup);
-
-    // Gothic-Art Nouveau Sovereign Lancet Torso & Flowing Stained-Glass Cloak
-    const cloakShape = new THREE.Shape();
-    cloakShape.moveTo(0, 175);
-    cloakShape.bezierCurveTo(68, 150, 98, 45, 112, -235);
-    cloakShape.lineTo(-92, -235);
-    cloakShape.bezierCurveTo(-78, 45, -52, 150, 0, 175);
-    cloakShape.closePath();
-
-    const cloakGeo = this.trackGeo(
-      new THREE.ExtrudeGeometry(cloakShape, {
-        depth: 10,
-        bevelEnabled: true,
-        bevelSize: 2.2,
-        bevelThickness: 2.2,
-        bevelSegments: 2,
-      }),
-    );
-    const cloakMesh = new THREE.Mesh(cloakGeo, this.mantleGlassMat);
-    cloakMesh.position.set(10, 0, -8);
-    this.mantleGroup.add(cloakMesh);
-
-    // Emerald & Ivory shoulder pauldrons
-    const emeraldMat = this.trackMat(
-      createGlassShardMaterial({ phase, preset: 'emerald', opacity: 0.88 }),
-    );
-    for (const side of [-1, 1] as const) {
-      const pauldronShape = new THREE.Shape();
-      pauldronShape.moveTo(side * 12, 115);
-      pauldronShape.bezierCurveTo(side * 75, 130, side * 110, 82, side * 88, 35);
-      pauldronShape.bezierCurveTo(side * 55, 52, side * 32, 74, side * 12, 85);
-      pauldronShape.closePath();
-      const pGeo = this.trackGeo(
-        new THREE.ExtrudeGeometry(pauldronShape, { depth: 7, bevelEnabled: true, bevelSize: 1, bevelThickness: 1 }),
-      );
-      const pMesh = new THREE.Mesh(pGeo, emeraldMat);
-      pMesh.position.set(10, 0, 2);
-      this.mantleGroup.add(pMesh);
+    for (let i = 0; i < 48; i++) {
+      const a = i*TAU/48, x = -Math.sin(a), y = Math.cos(a);
+      gem(p,this.gold,116*x,116*y,2, i%4 ? 1.7 : 4,i%4 ? 5 : 14,2).rotation.z = a;
+      if (i%4) continue;
+      gem(p,this.pale,116*x,116*y,5, 2.3,4,1.7).rotation.z = a;
+      const arc = ring(p,this.brass,23.6,1.45,85*x,85*y,0,Math.PI,24);
+      arc.rotation.z = a;
+      feather(p,this.gold,5.3,28,0,3,78*x,78*y,1,a);
     }
-    this.artGroup.add(this.mantleGroup);
+    bake(p);
+    const meridian = group(p,'Ecliptic',0,0,-13);
+    meridian.scale.z = 0.11;
+    ring(meridian,this.gold,111,1.65,0,0,0,TAU,80).rotation.set(0.22,0.82,-0.44);
+  }
 
-    // -----------------------------------------------------------------------
-    // B. Phase 1 Target: Ruby Seraph Shield Wings + Weak Seal Socket
-    //    Level 6 offset from (975, 325) in +Y-up: dx = -125, dy = -62.5 (50 x 325)
-    //    Weak ruby seal at row 9: local y = +150 inside shield!
-    // -----------------------------------------------------------------------
-    this.shieldGroup.position.set(-125, -62.5, 8);
-
-    const wingShape = new THREE.Shape();
-    wingShape.moveTo(-24, 162);
-    wingShape.lineTo(24, 162);
-    wingShape.bezierCurveTo(30, 65, 28, -75, 18, -162);
-    wingShape.lineTo(-10, -162);
-    wingShape.bezierCurveTo(-28, -80, -30, 65, -24, 162);
-    wingShape.closePath();
-
-    const wingGeo = this.trackGeo(
-      new THREE.ExtrudeGeometry(wingShape, {
-        depth: 9,
-        bevelEnabled: true,
-        bevelSize: 1.6,
-        bevelThickness: 1.6,
-        bevelSegments: 2,
-      }),
-    );
-    const wingMesh = new THREE.Mesh(wingGeo, this.shieldRubyMat);
-    this.shieldGroup.add(wingMesh);
-
-    // Feathered lead-came ribs across the tall Ruby Shield Wing
-    for (let r = -120; r <= 110; r += 46) {
-      const ribGeo = this.trackGeo(new THREE.BoxGeometry(50, 3.2, 11));
-      const rib = new THREE.Mesh(ribGeo, leadMat);
-      rib.position.set(0, r, 4.5);
-      rib.rotation.z = -0.18;
-      this.shieldGroup.add(rib);
+  private buildMantle() {
+    const p = this.armor;
+    const cape = new THREE.Shape();
+    cape.moveTo(-39,99);
+    cape.bezierCurveTo(-98,63,-60,-116,-111,-232);
+    cape.quadraticCurveTo(-34,-267,36,-246);
+    cape.quadraticCurveTo(98,-249,141,-224);
+    cape.bezierCurveTo(92,-93,129,66,68,99);
+    cape.closePath();
+    plate(p,this.iron,cape,-14,9,3);
+    for (const d of sides) {
+      const shoulder = group(this.artGroup,d < 0 ? 'West wing' : 'East wing', 12+60*d,55,-13);
+      shoulder.scale.set(d,1,0.28);
+      const wing = group(shoulder,'Flight feathers');
+      this.wings.push(wing);
+      // Broad, asymmetric upper primaries turn into pendant flight feathers.
+      const plumes = [
+        [145,0.34,17],[148,0.57,18],[139,0.84,18],[127,1.12,17],
+        [116,1.43,17],[115,1.8,18],[123,2.12,17],[132,2.4,15],
+      ];
+      for (let i = 0; i < plumes.length; i++) {
+        const [h,a,w] = plumes[i], z = i*0.72;
+        const bend = -0.12*h;
+        feather(wing,this.iron,w+2,h,bend,6,0,0,z,-a);
+        feather(wing,this.gold,w,h-3,bend,6,0,0,z+1,-a);
+        feather(wing,i%2 ? this.cobalt : this.emerald,w-3,h-11,bend+1,7,0,0,z+2,-a);
+        feather(wing,i%2 ? this.ice : this.pale,1.6,h-17,bend+3,7.5,0,0,z+2.8,-a);
+      }
+      for (let i = 0; i < 6; i++) {
+        const a = -0.62-i*0.32;
+        feather(wing,this.brass,14,87,-7,7,0,0,10,a);
+        feather(wing,i%2 ? this.emerald : this.indigo,11,81,-6,8,0,0,11,a);
+      }
+      bake(wing);
+      const x = 12 + d*65;
+      bead(p,this.indigo,x,33,1,33,65,13).rotation.z = d*0.27;
+      for (let i = 0; i < 3; i++) {
+        const y = 92 - i*13, span = 48 - i*3;
+        const pauldron = new THREE.Shape();
+        pauldron.moveTo(x-d*span,y-9);
+        pauldron.quadraticCurveTo(x,y+37,x+d*span,y-11);
+        pauldron.lineTo(x+d*(span+3),y-32);
+        pauldron.quadraticCurveTo(x,y-6,x-d*span,y-25);
+        pauldron.closePath();
+        plate(p,i===0 ? this.brass : i===1 ? this.indigo : this.emerald,
+          pauldron,2+i*3,4,1.8);
+        cord(p,this.gold,2.35,[[x-d*span,y-9,8+i*3],[x,y+13,12+i*3],[x+d*span,y-11,8+i*3]]);
+      }
+      gem(p,this.gold,x,71,19,14,20,6);
+      gem(p,this.ruby,x,71,23,8,13,5);
+      for (let j = 0; j < 5; j++) {
+        bead(p,this.pale,x+d*(j-2)*8,52-Math.abs(j-2)*2,17,2.1);
+      }
+      cord(p,this.brass,3.6,[[d*41+12,83,5],[d*76+12,-18,6],[d*48+12,-107,6],[d*95+12,-218,4]]);
+      cord(p,this.gold,1.6,[[d*41+12,83,9],[d*76+12,-18,10],[d*48+12,-107,10],[d*95+12,-218,8]]);
+      cord(p,this.brass,2.2,[[12+d*78,-77,0],[12+d*85,-152,0],[12+d*116,-226,0],[12+d*60,-241,0]]);
+      for (let i = 0; i < 4; i++) {
+        const x = 12+d*(64+i*9), y = -124-i*28;
+        gem(p,this.brass,x,y,3,5,11,3).rotation.z = d*0.28;
+        gem(p,this.emerald,x,y,6,3,7,2).rotation.z = d*0.28;
+      }
     }
 
-    // Glowing Octagonal Ruby Seal Socket at top of shield (row 9 weak point!)
-    const sealFrameGeo = this.trackGeo(new THREE.TorusGeometry(16, 2.6, 8, 8));
-    const sealFrame = new THREE.Mesh(sealFrameGeo, bronzeMat);
-    sealFrame.position.set(0, 148, 10.5);
-    this.shieldGroup.add(sealFrame);
-
-    const sealGemGeo = this.trackGeo(new THREE.OctahedronGeometry(13.5, 1));
-    sealGemGeo.scale(1.1, 0.85, 0.55);
-    const sealGem = new THREE.Mesh(sealGemGeo, this.shieldLavaMat);
-    sealGem.position.set(0, 148, 10.5);
-    this.shieldGroup.add(sealGem);
-
-    this.artGroup.add(this.shieldGroup);
-
-    // -----------------------------------------------------------------------
-    // C. Phase 1 Weapon: Ruby Oculus Scepter
-    //    Level 6 offset from (975, 325): dx = -112.5, dy = +137.5
-    // -----------------------------------------------------------------------
-    this.scepterGroup.position.set(-112.5, 137.5, 10);
-
-    const staffGeo = this.trackGeo(new THREE.CylinderGeometry(3.2, 4.5, 165, 10));
-    const staffMesh = new THREE.Mesh(staffGeo, bronzeMat);
-    staffMesh.position.set(0, -58, -2);
-    this.scepterGroup.add(staffMesh);
-
-    const crescentGeo = this.trackGeo(new THREE.TorusGeometry(20, 3.2, 8, 20, Math.PI * 1.45));
-    const crescent = new THREE.Mesh(crescentGeo, this.kintsugiFiligreeMat);
-    crescent.rotation.z = Math.PI * 0.28;
-    this.scepterGroup.add(crescent);
-
-    const scepterEyeGeo = this.trackGeo(new THREE.SphereGeometry(11.5, 14, 12));
-    const scepterEye = new THREE.Mesh(scepterEyeGeo, this.shieldLavaMat);
-    this.scepterGroup.add(scepterEye);
-
-    this.artGroup.add(this.scepterGroup);
-
-    // -----------------------------------------------------------------------
-    // D. Phase 2 Target: Solar Prism Heart
-    //    Level 6 offset from (975, 325): dx = -25, dy = -62.5 (50 x 50)
-    // -----------------------------------------------------------------------
-    this.heartGroup.position.set(-25, -62.5, 9);
-
-    const heartHaloGeo = this.trackGeo(new THREE.CircleGeometry(34, 24));
-    const heartHalo = new THREE.Mesh(heartHaloGeo, this.heartSolarMat);
-    heartHalo.position.z = -1;
-    this.heartGroup.add(heartHalo);
-
-    // 8-pointed sacred Sun-Prism Star
-    const starA = new THREE.Mesh(
-      this.trackGeo(new THREE.OctahedronGeometry(24, 0)),
-      this.heartCrystalMat,
-    );
-    starA.scale.set(1, 1, 0.5);
-    const starB = new THREE.Mesh(
-      this.trackGeo(new THREE.OctahedronGeometry(24, 0)),
-      this.heartCrystalMat,
-    );
-    starB.scale.set(1, 1, 0.5);
-    starB.rotation.z = Math.PI * 0.25;
-    this.heartGroup.add(starA, starB);
-
-    const heartRimGeo = this.trackGeo(new THREE.TorusGeometry(26, 2.4, 8, 24));
-    const heartRim = new THREE.Mesh(heartRimGeo, this.kintsugiFiligreeMat);
-    heartRim.position.z = 4;
-    this.heartGroup.add(heartRim);
-
-    this.artGroup.add(this.heartGroup);
-
-    // -----------------------------------------------------------------------
-    // E. Phase 3 Weapon: Articulated Stained-Glass Alchemist Hand
-    //    Level 6 offset from (975, 325): dx = -100, dy = +25
-    // -----------------------------------------------------------------------
-    this.handGroup.position.set(-100, 25, 11);
-
-    const palmGeo = this.trackGeo(new THREE.OctahedronGeometry(18, 1));
-    palmGeo.scale(1.1, 0.85, 0.55);
-    const palmMesh = new THREE.Mesh(palmGeo, bronzeMat);
-    this.handGroup.add(palmMesh);
-
-    for (let f = -1; f <= 1; f++) {
-      const fingerGeo = this.trackGeo(new THREE.ConeGeometry(3.8, 17, 6));
-      const finger = new THREE.Mesh(fingerGeo, this.kintsugiFiligreeMat);
-      finger.position.set(-12 + Math.abs(f) * 3, f * 10, 3);
-      finger.rotation.z = Math.PI * 0.5 - f * 0.25;
-      this.handGroup.add(finger);
+    // Overlapping flutes fan out from a narrow cincture rather than a flat hem.
+    for (let i = -4; i <= 4; i++) {
+      const x = i*10, tip = i*23, y = -145 + 9*Math.abs(i), z = 8 - Math.abs(i);
+      const fold = new THREE.Shape();
+      fold.moveTo(x-8,8);
+      fold.quadraticCurveTo(x-9,-62,tip-17,y+13);
+      fold.lineTo(tip,y);
+      fold.lineTo(tip+17,y+13);
+      fold.quadraticCurveTo(x+9,-62,x+8,8);
+      fold.closePath();
+      plate(this.skirt,i%2 ? this.indigo : this.cobalt,fold,z,3,1.8);
+      cord(this.skirt,this.gold,1.55,[[x,0,z+6],[x*1.3,-66,z+7],[tip,y+4,z+6]]);
+      gem(this.skirt,this.gold,tip,y+16,z+7,7,12,3);
+      gem(this.skirt,i%2 ? this.ruby : this.emerald,tip,y+16,z+9,4,8,2);
     }
+    bake(this.skirt);
+    plate(p,this.indigo,[[-49,71],[12,105],[69,71],[78,16],[55,-105],[-41,-105],[-63,12]],0,8,3);
+    for (let i = 0; i < 12; i++) {
+      const a = TAU*i/12, dx = -Math.sin(a), dy = Math.cos(a);
+      feather(p,this.brass,13,53,0,5, 10+dx*9,25+dy*9,10,a);
+      feather(p,i%2 ? this.cobalt : this.emerald,10.5,48,0,6,10+dx*11,25+dy*11,11,a);
+    }
+    ring(p,this.gold,47,2.2,10,25,16);
+    ring(p,this.iron,25,4,10,25,16);
+    ring(p,this.gold,21,1.8,10,25,19);
+    gem(p,this.brass,10,25,19,19,24,7);
+    gem(p,this.ruby,10,25,23,13,18,7);
+    for (const d of sides) {
+      cord(p,this.gold,3,[[12+d*64,87,17],[12+d*56,17,18],[12+d*45,-45,15],[10+d*40,-108,13]]);
+      cord(p,this.brass,4.5,[[10+d*46,0,13],[10+d*28,-35,15],[10+d*13,-98,13]]);
+      cord(p,this.gold,2,[[10+d*46,0,18],[10+d*28,-35,20],[10+d*13,-98,18]]);
+      cord(p,this.gold,3,[[17+d*48,105,16],[17+d*33,79,19],[12,59,19]]);
+      for (let i = 0; i < 4; i++) {
+        const y = -22-i*21;
+        gem(p,this.emerald,10+d*(51-i*2),y,19,4,7,3);
+      }
+      cord(this.seams,this.fracture,1.35,[[d*39+11,56,20],[d*36+11,21,22],[d*50+11,8,22],
+        [d*42+11,-8,22],[d*46+11,-21,22],[d*40+11,-43,22]],9);
+    }
+    bake(this.seams);
+    cord(p,this.brass,9,[[-46,-97,12],[-10,-105,14],[34,-104,14],[64,-96,12]]);
+    for (const t of sides) cord(p,this.gold,2,[[-46,-97+t*8,18],[8,-106+t*8,20],[64,-96+t*8,18]]);
+    for (let i = -3; i <= 3; i++) {
+      gem(p,this.gold,9+15*i,-105+i*i,22, i ? 6 : 16,i ? 7 : 18,4);
+      gem(p,i ? this.emerald : this.ruby,9+15*i,-105+i*i,25,i ? 3 : 10,i ? 4 : 13,4);
+    }
+    // The far sleeve returns towards the waist; the near hand holds the staff.
+    cord(p,this.indigo,16,[[89,43,2],[106,-8,7],[92,-40,9],[69,-62,10]]);
+    for (let i = 0; i < 4; i++) {
+      const x = 100-i*7, y = -28-i*9;
+      bead(p,i%2 ? this.brass : this.iron,x,y,23+i,22,10,7).rotation.z = -0.67;
+      cord(p,this.gold,1.6,[[x-16,y+12,26+i],[x,y-5,30+i],[x+17,y-14,26+i]],10);
+      gem(p,this.emerald,x,y,31+i,3,5,2).rotation.z = -0.67;
+    }
+    bead(p,this.iron,66,-66,25,19,16,7);
+    for (let i = 0; i < 4; i++) {
+      bead(p,this.brass,51+i*8,-71+Math.abs(i-1)*2,31,4.6,12,4).rotation.z = -0.27;
+      bead(p,this.gold,51+i*8,-66+Math.abs(i-1)*2,34,4,4,2);
+    }
+    bake(p);
+  }
 
-    const handOrbGeo = this.trackGeo(new THREE.CircleGeometry(15, 16));
-    const handOrb = new THREE.Mesh(handOrbGeo, this.handAmberMat);
-    handOrb.position.set(-10, 4, 5);
-    this.handGroup.add(handOrb);
+  private buildMask() {
+    const p = this.mask;
+    const shadow = this.metal('Visor recess',0x080812,0.3,0.64,0);
+    shadow.clearcoat = 0;
+    bead(p,this.iron,0,2,0,50,57,16);
+    bead(p,this.brass,0,9,3,46,49,16);
+    plate(p,shadow,[[-41,17],[0,27],[41,17],[35,-13],[0,-45],[-35,-13]],15,4,2);
+    for (const d of sides) {
+      const cheek: XY[] = [[8,-14],[28,-9],[44,1],[38,-24],[12,-50],[4,-40]];
+      plate(p,this.brass,cheek.map(([x,y])=>[x*d,y]),18,4,1.6);
+      feather(p,this.gold,9,50,3*d,7,9*d,-46,23,-d*0.62);
+      feather(p,this.iron,5.2,38,3*d,5,13*d,-40,27,-d*0.62);
+      cord(p,this.gold,2.4,[[d*7,-12,26],[d*24,-8,26],[d*40,1,24]]);
+      for (let i = 0; i < 3; i++) {
+        feather(p,i===1 ? this.emerald : this.brass,7,51-i*6,-5*d,4,
+          (32+i*4)*d,-26+i*7,9+i*2, -d*(0.48+i*0.22));
+      }
+      bead(p,this.iron,d*43,3,16,9,17,7);
+      gem(p,this.gold,d*43,2,22,7,13,4);
+      gem(p,this.emerald,d*43,2,25,4,8,3);
+      cord(p,this.brass,5.5,[[0,6,21],[d*11,12,22],[d*31,21,21],[d*43,17,19]]);
+      cord(p,this.gold,2.1,[[0,3,26],[d*14,10,27],[d*32,17,26],[d*43,16,23]]);
+      gem(p,this.eyes,18*d,0,22,12,5.3,3.5).rotation.z = d*0.35;
+      gem(p,this.pale,17*d,0,25,1.5,3,1.1);
+      feather(p,this.gold,9,41,d*6,6,d*8,10,19,-d*0.42);
+      cord(p,this.iron,1.25,[[d*5,-25,28],[d*7,-34,28],[d*5,-41,27]],6);
+    }
+    gem(p,this.brass,0,0,25,9,34,9);
+    gem(p,this.gold,0,0,30,4,30,6);
+    gem(p,this.gold,0,27,25,12,20,6);
+    gem(p,this.ruby,0,27,30,7.5,13,5);
+    gem(p,this.brass,0,-41,21,10,12,7);
+    bake(p);
+  }
 
-    this.artGroup.add(this.handGroup);
+  private buildCrown() {
+    const p = this.parts.crown;
+    const band = new THREE.Shape();
+    band.moveTo(-68,-13);
+    band.quadraticCurveTo(0,-28,68,-13);
+    band.lineTo(60,-31);
+    band.quadraticCurveTo(0,-45,-60,-31);
+    band.closePath();
+    plate(p,this.brass,band,0,11,2.3);
+    for (const y of [-14,-30]) {
+      const r = y === -14 ? 67 : 60;
+      cord(p,this.diadem,2.7,[[-r,y,13],[-34,y-5,15],[0,y-7,16],[34,y-5,15],[r,y,13]]);
+    }
+    for (let i = -11; i <= 11; i++) {
+      const k = i/11;
+      bead(p,i%2 ? this.pale : this.gold,58*k,-29+6*k*k,15-2*k*k,2.25);
+    }
+    for (let i = -2; i <= 2; i++) {
+      const x = 30*i, h = 35 - 9*Math.abs(i), z = 12 - Math.abs(i)*2;
+      const spire = new THREE.Shape();
+      spire.moveTo(-15,-15);
+      spire.bezierCurveTo(-15,0,-6,h-10,0,h);
+      spire.bezierCurveTo(6,h-10,15,0,15,-15);
+      spire.lineTo(0,-23);
+      spire.closePath();
+      const arch = plate(p,this.diadem,spire,z,5,1.4);
+      arch.position.x = x;
+      const pane = plate(p,this.indigo,spire,z+6,1,0.65);
+      pane.scale.set(0.69,0.73,1);
+      pane.position.x = x;
+      const jewel = i === 0 ? this.ice : i%2 ? this.emerald : this.ruby;
+      gem(p,jewel,x,(h-18)/2,z+9,7.4,(h+6)/2,5);
+      gem(p,this.diadem,x,h-1,z+6,7,10,4);
+      gem(p,jewel,x,h,z+10,4.7,7,4);
+      gem(p,this.diadem,x,-22+Math.abs(i)*2,18,7.8,9.5,4);
+      gem(p,jewel,x,-22+Math.abs(i)*2,21,4,6,3.5);
+      if (i < 2) {
+        cord(p,this.diadem,2.2,[[x+5,5,z+7],[x+15,-7,z+8],[x+25,5,z+7]]);
+        bead(p,this.pale,x+15,-6,z+9,2.7);
+      }
+    }
+    for (const d of sides) {
+      cord(this.crownFault,this.fracture,1.1,[[0,-31,26],[d*12,-24,26],[d*9,-18,26],
+        [d*24,-13,26],[d*29,1,26],[d*37,5,26]],9);
+    }
+    bake(this.crownFault);
+    bake(p);
+  }
 
-    // -----------------------------------------------------------------------
-    // F. Phase 3 Target: Grand 5-Spire Stained-Glass Cathedral Crown
-    //    Level 6 offset from (975, 325): dx = +25, dy = +212.5 (150 x 75)
-    // -----------------------------------------------------------------------
-    this.crownGroup.position.set(25, 212.5, 10);
+  private buildHeart() {
+    const p = this.parts.heart;
+    bead(p,this.iron,0,0,-16,34,34,6);
+    ring(p,this.brass,32,4.2,0,0,-10);
+    ring(p,this.gold,30,1.5,0,0,-6);
+    for (let i = 0; i < 12; i++) {
+      const a = TAU*i/12;
+      gem(p,this.gold,-Math.sin(a)*32,Math.cos(a)*32,-5,2.4,5.7,2).rotation.z = a;
+    }
+    bake(p);
+    for (let i = 0; i < 3; i++) {
+      const orbit = ring(this.gyro,i===1 ? this.heartLight : this.gold,22+i*2.3,1.28,0,0,0);
+      if (i===1) orbit.rotation.x = Math.PI/2;
+      if (i===2) orbit.rotation.y = Math.PI/2;
+    }
+    this.socket.scale.z = 0.34;
+    gem(this.sun,this.heartLight,0,0,0,16,21,15);
+    gem(this.sun,this.ice,0,0,0,12,17,17).rotation.z = Math.PI/2;
+    star(this.burst,this.heartLight,37,12,0);
+  }
 
-    const crownShape = new THREE.Shape();
-    crownShape.moveTo(-72, -34);
-    crownShape.lineTo(72, -34);
-    crownShape.lineTo(76, 12);
-    crownShape.lineTo(50, -6);
-    crownShape.lineTo(36, 26);
-    crownShape.lineTo(16, -2);
-    crownShape.lineTo(0, 38); // Tall central gothic spire
-    crownShape.lineTo(-16, -2);
-    crownShape.lineTo(-36, 26);
-    crownShape.lineTo(-50, -6);
-    crownShape.lineTo(-76, 12);
-    crownShape.closePath();
-
-    const crownGeo = this.trackGeo(
-      new THREE.ExtrudeGeometry(crownShape, {
-        depth: 10,
-        bevelEnabled: true,
-        bevelSize: 2.0,
-        bevelThickness: 2.0,
-        bevelSegments: 2,
-      }),
-    );
-    const crownMesh = new THREE.Mesh(crownGeo, this.crownGoldMat);
-    this.crownGroup.add(crownMesh);
-
-    // Crown band filigree + 5 inlaid spire jewels
-    const bandGeo = this.trackGeo(new THREE.BoxGeometry(148, 8, 13));
-    const bandMesh = new THREE.Mesh(bandGeo, this.kintsugiFiligreeMat);
-    bandMesh.position.set(0, -28, 5);
-    this.crownGroup.add(bandMesh);
-
-    const spirePositions: [number, number][] = [
-      [-68, 6],
-      [-35, 18],
-      [0, 28],
-      [35, 18],
-      [68, 6],
+  private buildShield() {
+    // The irregular edges are shared by adjoining plates, so each segment
+    // can separate without a second unbroken shield showing beneath it.
+    const cuts: XY[][] = [
+      [[-5,-163],[-2,-166],[2,-166],[5,-163]],
+      [[-22,-108],[-8,-101],[3,-114],[22,-105]],
+      [[-24,-43],[-10,-51],[8,-33],[24,-39]],
+      [[-24,23],[-6,34],[5,18],[24,30]],
+      [[-24,91],[-8,83],[6,94],[24,86]],
+      [[-23,151],[-10,161],[10,161],[23,151]],
     ];
-    const jewelGeo = this.trackGeo(new THREE.OctahedronGeometry(6.5, 0));
-    for (let j = 0; j < spirePositions.length; j++) {
-      const mat = j === 2 ? this.heartCrystalMat : j % 2 === 0 ? this.shieldRubyMat : emeraldMat;
-      const jewel = new THREE.Mesh(jewelGeo, mat);
-      jewel.position.set(spirePositions[j][0], spirePositions[j][1], 12);
-      this.crownGroup.add(jewel);
+    const p = this.parts.shield;
+    for (let i = 0; i < 5; i++) {
+      const y = -135 + i*65;
+      const part = group(p,`Ruby lancet ${i+1}`,0,y,0);
+      this.shieldPlates.push(part);
+      const path: XY[] = [...cuts[i], ...cuts[i+1].slice().reverse()].map(([x,h])=>[x,h-y]);
+      plate(part,this.brass,path,-4,7,1.35);
+      const enamel = plate(part,this.ruby,path,3,1.5,0.7);
+      enamel.scale.set(0.84,0.95,1);
+      const glass = plate(part,this.shieldRuby,path,5,2.1,1.35);
+      glass.scale.set(0.8,0.91,1);
+      glass.renderOrder = 10;
+      for (const d of sides) {
+        const x = d*(i===0 ? 12 : 19);
+        cord(part,this.gold,1.85,[[x,-15,9],[x*0.85,1,10],[0,19,11]]);
+        cord(part,this.iron,1.5,[[x,-13,9],[x*0.6,-4,10],[0,7,11]]);
+        for (const t of sides) {
+          bead(part,this.gold,i===0 ? d*(t===1 ? 17 : 9) : d*22,18*t,5.7,2.2);
+        }
+      }
+      gem(part,this.gold,0,-4,10,8.5,15,4);
+      gem(part,this.ruby,0,-4,13,5.7,11,4);
+      bake(part);
     }
+    const top = this.shieldPlates[4];
+    // y = 125 + 25 = 150 in shield space, the exact centre of the weak row.
+    ring(top,this.iron,15,4,0,25,12,TAU,12);
+    ring(top,this.gold,14,2,0,25,16,TAU,12);
+    mesh(top,new THREE.IcosahedronGeometry(12,1),this.seal,0,25,15);
+    gem(top,this.pale,0,25,27,4,9,2);
+  }
 
-    this.artGroup.add(this.crownGroup);
-
-    this.parts = {
-      crown: this.crownGroup,
-      shield: this.shieldGroup,
-      heart: this.heartGroup,
-      scepter: this.scepterGroup,
-      hand: this.handGroup,
-    };
-
-    this.setBossVisualState(1, 6, 3, 0, 0, 0);
+  private buildCrozier() {
+    const { scepter, hand } = this.parts;
+    cord(scepter,this.brass,4.6,[[0,-18,0],[22,-52,0],[13,-107,0],[14,-151,0],[26,-186,0]],28);
+    cord(scepter,this.gold,1.55,[[0,-18,4],[22,-52,4],[13,-107,4],[14,-151,4],[26,-186,4]],28);
+    for (const [x,y] of [[0,-22],[20,-44],[15,-94],[14,-131],[22,-177]]) {
+      ring(scepter,this.gold,5.6,1.6,x,y,0,TAU,20).rotation.x = 1.37;
+    }
+    gem(scepter,this.emerald,26,-186,0,6,13,5);
+    ring(this.crescent,this.gold,21,3.3,0,0,0,Math.PI*1.48).rotation.z = Math.PI*0.76;
+    ring(this.crescent,this.brass,16.7,1.8,0,-2,1,Math.PI*1.48).rotation.z = Math.PI*0.76;
+    for (const d of sides) gem(this.crescent,this.pale,d*15,14,1,3,6,3);
+    mesh(this.ember,new THREE.IcosahedronGeometry(11,1),this.fire);
+    gem(this.ember,this.pale,0,0,10,4,7,3);
+    bake(scepter);
+    bake(this.crescent);
+    bead(hand,this.iron,6,0,0,20,21,9);
+    gem(hand,this.brass,13,1,7,13,20,6);
+    gem(hand,this.emerald,13,1,12,7,11,4);
+    for (let j = 0; j < 4; j++) {
+      const y = 12 - j*8.2, x = j===3 ? -4 : -7;
+      bead(hand,this.brass,x,y,9,11,4.3,5).rotation.z = -0.13;
+      bead(hand,this.gold,x-6,y,12,5,3.7,3);
+      bead(hand,this.iron,x+2,y,13,1.2,3.2,1);
+    }
+    bead(hand,this.gold,2,12,15,5.4,12,4).rotation.z = 0.88;
+    bake(hand);
   }
 
   setBossVisualState(
@@ -2067,102 +1394,86 @@ class BossPropImpl extends VitreumPropBase implements BossProp {
     crackMeter: number,
     time: number,
   ): void {
+    const stage = phase <= 1 ? 1 : phase === 2 ? 2 : 3;
+    const remaining = stage === 1 ? normalizeBossHp(shieldHp,3) : 0;
+    if (time < this.localTime || remaining > 0) this.brokenAt = -Infinity;
+    else if (this.shieldHp > 0) this.brokenAt = time;
+    this.stage = stage;
+    this.hp = normalizeBossHp(hp,6);
+    this.shieldHp = remaining;
+    this.flash = clamp01(hitFlash);
+    this.stress = clamp01(crackMeter);
+    this.greyRig.bar.visible = true;
+    this.greyRig.bar.scale.y = Math.max(0.02, stage===1 ? remaining : this.hp);
     this.update(time);
+  }
 
-    const bossPhase = phase <= 1 ? 1 : phase === 2 ? 2 : 3;
-    const flash = clamp01(hitFlash);
-    const crack = clamp01(crackMeter);
-
-    const shieldRatio = bossPhase >= 2 ? 0 : normalizeBossHp(shieldHp, 3);
-    const activeHpRatio = normalizeBossHp(hp, 6);
-    const heartRatio = bossPhase === 1 ? 1 : bossPhase === 2 ? activeHpRatio : 0;
-    const crownRatio = bossPhase < 3 ? 1 : activeHpRatio;
-
-    // Cathedral breathing & harmonic floating motion + crackMeter stress tremor
-    const tremor = crack > 0.65 ? Math.sin(time * 44.0) * (crack - 0.65) * 7.5 : 0;
-    const recoilX = flash * 6.5;
-    const breath = Math.sin(time * 1.45);
-
-    this.mantleGroup.position.set(recoilX + tremor, breath * 4.0, 0);
-    this.roseHaloGroup.rotation.z = time * (0.09 + 0.08 * bossPhase);
-    const haloBreath = 1 + 0.03 * breath + flash * 0.06;
-    this.roseHaloGroup.scale.set(haloBreath, haloBreath, 1);
-
-    // Global crackMeter spreads fractures across the Sovereign's mantle
-    this.mantleGlassMat.uniforms.uCrackAmount.value = clamp01(crack * 0.92 + flash * 0.25);
-    this.mantleGlassMat.uniforms.uGoldGlow.value = 0.15 + flash * 0.85 + (bossPhase - 1) * 0.2;
-
-    // Phase 1: Ruby Shield Wings & Scepter
-    const shieldAlive = bossPhase === 1 && shieldRatio > 0.001;
-    this.shieldGroup.visible = shieldAlive || bossPhase >= 2;
-    if (shieldAlive) {
-      this.shieldGroup.position.set(-125 + recoilX, -62.5 + Math.sin(time * 1.8) * 3.5, 8);
-      this.shieldGroup.rotation.z = 0;
-      this.shieldGroup.scale.set(1, 1, 1);
-      this.shieldRubyMat.uniforms.uCrackAmount.value = clamp01(1 - shieldRatio + flash * 0.3);
-      this.shieldRubyMat.uniforms.uOpacity.value = 0.94;
-      this.shieldRubyMat.uniforms.uGoldGlow.value = flash * 0.95;
-      this.shieldLavaMat.uniforms.uHeatIntensity.value = 1.25 + flash * 1.4;
-    } else {
-      // Broken parted wing remnant in Phases 2 & 3
-      this.shieldGroup.position.set(-142, -88, -3);
-      this.shieldGroup.rotation.z = 0.26;
-      this.shieldGroup.scale.set(0.75, 0.65, 1);
-      this.shieldRubyMat.uniforms.uCrackAmount.value = 1.0;
-      this.shieldRubyMat.uniforms.uOpacity.value = 0.26;
-      this.shieldLavaMat.uniforms.uHeatIntensity.value = 0.25;
+  override update(time: number): void {
+    // Reserve the gap above the board's flat regalia (18) and below its beams
+    // (20). Standalone viewers keep the full sculpted depth.
+    const board = this.scale.z > 0 && this.scale.z < 0.5;
+    this.artGroup.position.z = board ? 10.5/this.scale.z : 0;
+    this.artGroup.scale.z = board ? 0.021/this.scale.z : 1;
+    super.update(time);
+    const { crown, heart, shield, scepter, hand } = this.parts;
+    const f = this.flash, phase = this.stage, breath = Math.sin(time*1.45);
+    const recoil = 5*f + Math.max(0,this.stress-0.65)*5*Math.sin(time*40);
+    this.armor.position.set(recoil,3*breath,0);
+    this.skirt.rotation.z = Math.sin(time*1.45-0.7)*0.027;
+    this.skirt.position.y = -109 + Math.sin(time*1.45-0.8)*2;
+    this.mask.rotation.z = -0.047 + Math.sin(time*1.45-0.25)*0.024;
+    this.halo.rotation.z = time*0.095;
+    this.halo.rotation.x = Math.sin(time*0.37)*0.14;
+    this.halo.position.y = 132+breath*3;
+    this.gold.emissiveIntensity = 0.14+0.38*f;
+    this.eyes.emissive.setHex(phase===1 ? 0xff5916 : phase===2 ? 0xff2e15 : 0xff0711);
+    this.eyes.emissiveIntensity = 1.25 + 0.48*phase + f;
+    this.seams.visible = this.stress > 0.28;
+    this.seams.scale.y = 0.4+this.stress*0.6;
+    for (let i = 0; i < this.wings.length; i++) {
+      const wing = this.wings[i];
+      wing.rotation.set(0.08*breath,0.28+0.14*breath,0.08*breath-0.05*(phase-1)-0.1*f);
+      wing.position.y = breath*3;
     }
+    crown.position.set(25+recoil,212.5+3*breath,24);
+    crown.scale.setScalar(phase===3 ? 1.03 + 0.026*Math.sin(time*4) + 0.05*f : 1);
+    this.diadem.emissiveIntensity = phase===3 ? 0.58 + 0.72*f + 0.35*(1-this.hp) : 0.16;
+    this.crownFault.visible = phase===3 && this.hp < 1;
+    this.crownFault.scale.x = 1.2-this.hp;
 
-    this.scepterGroup.position.set(
-      -112.5 + recoilX * 0.5,
-      137.5 + Math.cos(time * 2.1) * (bossPhase === 1 ? 6.0 : 2.0),
-      10,
-    );
-    this.scepterGroup.rotation.z = bossPhase === 1 ? Math.sin(time * 1.7) * 0.08 : 0.22;
+    heart.position.set(-25+recoil,-62.5+breath*3,34);
+    const active = phase===2, damage = active ? 1-this.hp : 0;
+    this.sun.visible = phase !== 3;
+    this.sun.rotation.set(0.23*Math.sin(time*2),time*1.1,time*0.36);
+    this.sun.scale.setScalar(active ? 1+0.08*Math.sin(time*5)+0.18*f : 0.78);
+    this.gyro.rotation.set(time*0.87,time*0.53,time*0.38);
+    this.burst.visible = active && damage+f > 0;
+    this.burst.rotation.z = time*0.29;
+    this.burst.scale.setScalar(0.32 + damage*0.5 + 0.44*f);
+    this.heartLight.emissiveIntensity = active ? 1.15+1.5*damage+f : phase===1 ? 0.34 : 0.03;
+    this.ice.emissiveIntensity = active ? 1.1+0.9*f : 0.34;
 
-    // Phase 2: Solar Prism Heart
-    const heartPulse =
-      bossPhase === 2
-        ? 1 + 0.12 * Math.sin(time * 5.2) + flash * 0.16
-        : 0.92 + 0.04 * Math.sin(time * 2.4);
-    this.heartGroup.position.set(-25 + recoilX, -62.5 + breath * 3.0, 9);
-    this.heartGroup.scale.set(heartPulse, heartPulse, 1);
-    this.heartGroup.rotation.z = time * (bossPhase === 2 ? 0.65 : 0.18);
-    this.heartCrystalMat.uniforms.uCrackAmount.value =
-      bossPhase === 1 ? 0 : bossPhase === 2 ? clamp01(1 - heartRatio + flash * 0.3) : 1.0;
-    this.heartCrystalMat.uniforms.uGoldGlow.value =
-      bossPhase === 2 ? 0.45 + flash * 0.9 : bossPhase === 3 ? 0.85 : 0.15;
-    this.heartSolarMat.uniforms.uIntensity.value =
-      bossPhase === 2 ? 1.65 + flash * 1.1 : bossPhase === 1 ? 0.75 : 0.45;
-
-    // Phase 3: Alchemist Hand & Grand Stained-Glass Cathedral Crown
-    const handActive = bossPhase === 3;
-    this.handGroup.position.set(
-      -100 + (handActive ? Math.sin(time * 2.8) * 6 : 0),
-      25 + Math.cos(time * 2.3) * (handActive ? 7.5 : 3.0),
-      11,
-    );
-    this.handAmberMat.uniforms.uIntensity.value = handActive ? 1.55 : 0.35;
-    this.handAmberMat.uniforms.uOpacity.value = handActive ? 0.92 : 0.25;
-
-    const crownActive = bossPhase === 3;
-    const crownScale = crownActive ? 1.05 + 0.05 * Math.sin(time * 4.2) + flash * 0.12 : 1.0;
-    this.crownGroup.position.set(25 + recoilX, 212.5 + breath * 4.5, 10);
-    this.crownGroup.scale.set(crownScale, crownScale, 1);
-    this.crownGoldMat.uniforms.uCrackAmount.value = crownActive
-      ? clamp01(1 - crownRatio + flash * 0.35)
-      : crack * 0.35;
-    this.crownGoldMat.uniforms.uGoldGlow.value = crownActive
-      ? 1.15 + flash * 0.95
-      : 0.55 + flash * 0.4;
-
-    this.kintsugiFiligreeMat.uniforms.uIntensity.value = 1.2 + (bossPhase - 1) * 0.35 + flash * 1.2;
-
-    // Greybox technical status bar shows remaining active phase health
-    const activePhaseGauge =
-      bossPhase === 1 ? shieldRatio : bossPhase === 2 ? heartRatio : crownRatio;
-    this.greyRig.fillBar.visible = true;
-    this.greyRig.fillBar.scale.set(1, Math.max(0.02, activePhaseGauge), 1);
+    shield.position.set(-125+recoil*0.4,-62.5,33);
+    const fall = this.shieldHp > 0 ? 0 : clamp01((time-this.brokenAt)/0.62);
+    shield.visible = this.shieldHp > 0 || (Number.isFinite(this.brokenAt) && fall < 1);
+    this.seal.emissiveIntensity = 1.2+0.27*Math.sin(time*5)+1.4*f;
+    this.shieldRuby.emissiveIntensity = 0.33 + 0.55*f;
+    for (let i = 0; i < this.shieldPlates.length; i++) {
+      const panel = this.shieldPlates[i], sign = i%2 ? -1 : 1;
+      const split = 1-this.shieldHp + f*0.42;
+      panel.rotation.set(sign*fall*3.2,sign*(0.14*split+fall*2.9),sign*(0.062*split+fall*1.42));
+      panel.position.set(sign*(split*2.5+fall*(16+i*5)),
+        -135+i*65-(4-i)*split*1.7-155*fall*fall,sign*(split*2+9*fall));
+      panel.scale.setScalar(1-0.98*fall*fall);
+    }
+    scepter.position.set(-112.5+recoil*0.5,137.5+2*breath,22);
+    scepter.rotation.z = 0.023*Math.sin(time*1.7);
+    this.crescent.rotation.set(0.3,0.46*Math.sin(time),time*0.6);
+    this.ember.position.y = 2.1*Math.sin(time*2.3);
+    this.ember.rotation.y = time*0.8;
+    this.fire.emissiveIntensity = phase===1 ? 1.3+f : 0.27;
+    hand.position.set(-100+2.5*Math.sin(time*1.7),25+2*breath,28);
+    hand.rotation.z = phase===3 ? 0.17*Math.sin(time*2.8) : -0.08;
   }
 }
 

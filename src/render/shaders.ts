@@ -339,102 +339,189 @@ void main() {
   vec3 greyBackdrop = mix(uGreyCanvasColor, uGreyGridColor, minorLine * 0.45 + majorLine * 0.75);
   greyBackdrop *= 1.0 - 0.22 * dot(centered, centered);
 
-  // --- Art Nouveau Cathedral Lancet Arch & Rose Medallion Lead Tracery ---
-  vec2 archP = vec2(abs(centered.x), centered.y + 0.14);
-  float ogiveOuter = abs(length(vec2(archP.x + 0.44, max(archP.y + 0.02, 0.0))) - 1.24);
-  float ogiveInner = abs(length(vec2(archP.x + 0.50, max(archP.y + 0.02, 0.0))) - 1.10);
-  float archLead = min(ogiveOuter, ogiveInner);
+  // --- Art Nouveau Gothic Cathedral Lancet Arches & 12-Petal Rose Window Tracery ---
+  vec2 archP = vec2(abs(centered.x), centered.y + 0.16);
+  // Pointed Gothic nave ogive arch (outer stone-molded architrave + inner bevel rib)
+  float ogiveOuter = abs(length(vec2(archP.x + 0.42, max(archP.y + 0.04, 0.0))) - 1.24);
+  float ogiveInner = abs(length(vec2(archP.x + 0.48, max(archP.y + 0.04, 0.0))) - 1.12);
+  float ogiveCusp = abs(length(vec2(archP.x + 0.54, max(archP.y + 0.04, 0.0))) - 1.01);
+  // Secondary side-aisle pointed lancet arches
+  vec2 aisleP = vec2(abs(abs(centered.x) - 0.545), centered.y + 0.22);
+  float aisleArch = abs(length(vec2(aisleP.x + 0.28, max(aisleP.y + 0.02, 0.0))) - 0.48);
+  float archLead = min(min(ogiveOuter, ogiveInner), min(ogiveCusp, aisleArch));
 
-  // Rose window medallion centered exactly at the sun focal origin
+  // Crisp 12-petal Gothic rose window medallion centered at the sun focal origin
   vec2 roseVec = centered - sunUv;
   float roseR = length(roseVec);
   float roseAng = atan(roseVec.y, abs(roseVec.x) < 1e-5 ? 1e-5 : roseVec.x);
 
-  float roseRings = min(abs(roseR - 0.16), min(abs(roseR - 0.35), abs(roseR - 0.54)));
-  float petalFoil = abs(roseR - (0.25 + 0.052 * cos(roseAng * 8.0)));
-  float roseSpokes = mix(
-    1.0,
-    abs(sin(roseAng * 6.0 + 0.14 * sin(roseR * 12.0))) * roseR,
-    smoothstep(0.06, 0.12, roseR) * (1.0 - smoothstep(0.50, 0.56, roseR))
+  float sectorSize = VTR_TAU / 12.0;
+  float sector12 = mod(roseAng + sectorSize * 0.5, sectorSize) - sectorSize * 0.5;
+  float sector24 = mod(roseAng + sectorSize * 0.25, sectorSize * 0.5) - sectorSize * 0.25;
+
+  // Molded concentric rose wheel rings (oculus, collar, petal crown, outer cornice)
+  float roseRings = min(
+    min(abs(roseR - 0.095), abs(roseR - 0.195)),
+    min(abs(roseR - 0.375), min(abs(roseR - 0.485), abs(roseR - 0.535)))
   );
 
-  // Sinuous Alfons Mucha botanical whiplash lead mullions
-  float whiplashA = abs(abs(centered.x) - (0.38 + 0.05 * sin(centered.y * 4.2 + 0.5)));
-  float whiplashB = abs(abs(centered.x) - (0.72 - 0.045 * cos(centered.y * 3.1)));
-  float curvedTransom = abs(centered.y + 0.24 - 0.06 * cos(centered.x * 2.8));
+  // 12 pointed lancet petals + outer 12 trefoil cusps (uniform architectural lead thickness)
+  float inPetalBand = smoothstep(0.16, 0.19, roseR) * (1.0 - smoothstep(0.49, 0.52, roseR));
+  float petalArch12 = mix(
+    1.0,
+    abs(roseR - (0.315 + 0.062 * cos(sector12 * 12.0))),
+    smoothstep(0.18, 0.21, roseR) * (1.0 - smoothstep(0.41, 0.44, roseR))
+  );
+  float outerCusp12 = mix(
+    1.0,
+    abs(roseR - (0.432 + 0.036 * cos(sector12 * 12.0 + VTR_PI))),
+    smoothstep(0.36, 0.39, roseR) * (1.0 - smoothstep(0.49, 0.52, roseR))
+  );
+  // 12 crisp radial primary spokes + 24 outer secondary trefoil ribs
+  float spoke12 = mix(
+    1.0,
+    abs(sector12) * roseR,
+    smoothstep(0.088, 0.105, roseR) * (1.0 - smoothstep(0.48, 0.50, roseR))
+  );
+  float spoke24 = mix(
+    1.0,
+    abs(sector24) * roseR,
+    smoothstep(0.365, 0.385, roseR) * (1.0 - smoothstep(0.48, 0.50, roseR))
+  );
+  // Delicate circular rose trefoil eyelets between the 12 outer petals
+  vec2 eyeletCenter = vec2(0.432, 0.0);
+  vec2 sectorCartesian = vec2(cos(sector12), sin(sector12)) * roseR;
+  float roseEyelet = mix(1.0, abs(length(sectorCartesian - eyeletCenter) - 0.032), inPetalBand);
+  float roseTracery = min(
+    min(roseRings, min(petalArch12, outerCusp12)),
+    min(min(spoke12, spoke24), roseEyelet)
+  );
 
-  // Background stained-glass Voronoi leaded panes
-  vec3 mosaicVoro = vtrVoronoi(centered * 5.2 + vec2(0.0, 0.12 * sin(centered.x * 2.4)), 0.76);
+  // Architectural Art Nouveau Gothic vertical colonnettes & gently arched transom sill
+  float archSpring = smoothstep(0.16, 0.46, centered.y);
+  float mullionA = abs(abs(centered.x) - (0.375 + 0.022 * archSpring * archSpring));
+  float mullionB = abs(abs(centered.x) - (0.715 - 0.018 * archSpring));
+  float curvedTransom = abs(centered.y + 0.28 - 0.028 * cos(centered.x * 3.14159));
+  float architecturalMullions = min(min(mullionA, mullionB), curvedTransom);
+
+  // Background stained-glass leaded Voronoi quarries (crisp faceted panes)
+  vec3 mosaicVoro = vtrVoronoi(centered * 5.6 + vec2(0.0, 0.06 * sin(centered.x * 2.6)), 0.72);
   float mosaicCame = mosaicVoro.y;
 
-  float structuralDist = min(
-    min(archLead, min(roseRings, petalFoil)),
-    min(min(whiplashA, whiplashB), min(roseSpokes, curvedTransom))
-  );
-  float structuralMask = 1.0 - smoothstep(0.004, 0.010, structuralDist);
-  float subCameMask = (1.0 - smoothstep(0.006, 0.017, mosaicCame)) * 0.65;
-  float totalCame = clamp(max(structuralMask, subCameMask) * uTraceryOpacity, 0.0, 1.0);
+  float structuralDist = min(min(archLead, roseTracery), architecturalMullions);
+  float combinedCameDist = min(structuralDist, mosaicCame * 1.15);
 
-  // Subtle gilded-pewter graze where rose sunlight catches the iron lead cames
-  float cameRim = (1.0 - smoothstep(0.009, 0.019, structuralDist)) * (1.0 - structuralMask);
+  // Razor-sharp architectural lead profiles
+  float structuralMask = 1.0 - smoothstep(0.0028, 0.0072, structuralDist);
+  float stoneArchRib = 1.0 - smoothstep(0.006, 0.016, min(ogiveOuter, abs(roseR - 0.535)));
+  float subCameMask = (1.0 - smoothstep(0.0035, 0.0105, mosaicCame)) * 0.78;
+  float totalCame = clamp(max(max(structuralMask, stoneArchRib * 0.85), subCameMask) * uTraceryOpacity, 0.0, 1.0);
 
-  // --- Deep Jewel-Toned Sanctuary Panes (restrained luminance for foreground readability) ---
+  // 3D embossed half-round H-came metallic bevel relief catching rose-window sunlight
+  vec2 cameGrad = vec2(dFdx(combinedCameDist), dFdy(combinedCameDist));
+  float cameGradLen = length(cameGrad);
+  vec2 cameNormal2D = cameGradLen > 1e-5 ? (cameGrad / cameGradLen) : vec2(0.0, 1.0);
+  vec2 toSunDir = normalize(sunUv - centered + vec2(1e-5));
+  float cameSunDot = dot(cameNormal2D, toSunDir);
+
+  float cameBevelBand = (1.0 - smoothstep(0.0065, 0.0155, structuralDist)) * (1.0 - structuralMask * 0.45);
+  float subBevelBand = (1.0 - smoothstep(0.008, 0.017, mosaicCame)) * (1.0 - subCameMask * 0.65) * 0.45;
+  float cameCrownRidge = (1.0 - smoothstep(0.0018, 0.0062, structuralDist)) * smoothstep(0.0, 0.0018, structuralDist);
+  float embossedSpec = clamp(cameSunDot * 0.65 + 0.35, 0.0, 1.0) * (cameBevelBand + subBevelBand)
+                     + cameCrownRidge * (0.45 + 0.55 * clamp(cameSunDot + 0.35, 0.0, 1.0));
+  float embossedShadow = clamp(-cameSunDot, 0.0, 1.0) * cameBevelBand;
+
+  // --- Deep Nocturnal-Warm Cathedral Sanctuary Panes (high contrast for 3D foreground pop) ---
   float paneId = mosaicVoro.z;
-  vec3 baseSanctuary = mix(uObsidianColor * 0.95, uCobaltColor * 0.22, smoothstep(0.08, 0.36, paneId));
+  vec3 baseSanctuary = mix(uObsidianColor * 0.56, uCobaltColor * 0.135, smoothstep(0.08, 0.38, paneId));
   baseSanctuary = mix(
     baseSanctuary,
-    uEmeraldColor * 0.24,
-    smoothstep(0.36, 0.64, paneId) * (1.0 - smoothstep(0.64, 0.80, paneId))
+    uEmeraldColor * 0.135,
+    smoothstep(0.38, 0.64, paneId) * (1.0 - smoothstep(0.64, 0.80, paneId))
   );
   baseSanctuary = mix(
     baseSanctuary,
-    uRubyColor * 0.16,
+    uRubyColor * 0.115,
     smoothstep(0.66, 0.82, paneId) * (1.0 - smoothstep(0.82, 0.92, paneId))
   );
-  baseSanctuary = mix(baseSanctuary, uAmberColor * 0.24, smoothstep(0.84, 0.98, paneId));
+  baseSanctuary = mix(baseSanctuary, uAmberColor * 0.155, smoothstep(0.84, 0.98, paneId));
 
-  // Warm parchment-amber radiance inside the rose window crown
-  float roseCrownGlow = exp(-roseR * 3.1);
-  baseSanctuary = mix(baseSanctuary, mix(uAmberColor, uDaylightColor, 0.5) * 0.38, roseCrownGlow);
+  // Richer jewel tinting inside the 12-petal rose window (alternating ruby, sapphire & warm honey glass)
+  float inRoseDisc = 1.0 - smoothstep(0.485, 0.525, roseR);
+  float petalParity = step(0.0, sin(roseAng * 6.0));
+  vec3 roseJewel = mix(uCobaltColor * 0.17, uRubyColor * 0.17, petalParity);
+  roseJewel = mix(roseJewel, uAmberColor * 0.28, 1.0 - smoothstep(0.10, 0.34, roseR));
+  baseSanctuary = mix(baseSanctuary, roseJewel, inRoseDisc * 0.72);
+
+  // Warm parchment-amber hearth radiance focused tightly inside the rose window oculus
+  float roseCrownGlow = exp(-roseR * 3.85);
+  baseSanctuary = mix(baseSanctuary, mix(uAmberColor, uDaylightColor, 0.45) * 0.30, roseCrownGlow);
 
   // Procedural antique blown-glass sand & micro-bubbles (FBM)
   float sandFbm = vtrFbm(centered * 12.5);
-  float fineGrain = vtrNoise(centered * 52.0);
+  float fineGrain = vtrNoise(centered * 54.0);
   vec3 seedVoro = vtrVoronoi(centered * 28.0, 0.95);
-  float seedBubbles = (1.0 - smoothstep(0.028, 0.055, seedVoro.x)) * step(0.87, seedVoro.z);
+  float seedBubbles = (1.0 - smoothstep(0.024, 0.050, seedVoro.x)) * step(0.88, seedVoro.z);
 
-  vec3 glassSanctuary = baseSanctuary * (0.72 + 0.48 * sandFbm + 0.08 * fineGrain);
-  glassSanctuary += uDaylightColor * seedBubbles * 0.06 * richness;
+  vec3 glassSanctuary = baseSanctuary * (0.64 + 0.50 * sandFbm + 0.07 * fineGrain);
+  glassSanctuary += uDaylightColor * seedBubbles * 0.045 * richness;
 
-  // Apply dark cathedral obsidian & iron lead came tracery
-  vec3 leadIron = mix(uObsidianColor * 0.65, uLeadColor * 0.85, 0.5 + 0.5 * sandFbm);
-  glassSanctuary = mix(glassSanctuary, leadIron, totalCame * (0.65 + 0.30 * richness));
-  glassSanctuary += mix(uPewterColor, uGoldColor, 0.38) * cameRim * (0.16 + 0.16 * roseCrownGlow) * richness;
+  // Apply deep obsidian-iron lead came tracery + 3D embossed pewter-gold bevel highlights
+  vec3 leadIron = mix(uObsidianColor * 0.40, uLeadColor * 0.72, 0.35 + 0.45 * sandFbm);
+  leadIron = mix(leadIron, uPewterColor * 0.92, stoneArchRib * 0.32 * (0.5 + 0.5 * cameSunDot));
+  glassSanctuary *= 1.0 - embossedShadow * 0.48 * uTraceryOpacity;
+  glassSanctuary = mix(glassSanctuary, leadIron, totalCame * (0.74 + 0.24 * richness));
+  vec3 cameSpecColor = mix(uPewterColor * 1.45, uGoldColor * 1.15, 0.42 + 0.38 * roseCrownGlow);
+  glassSanctuary += cameSpecColor * embossedSpec * (0.28 + 0.36 * roseCrownGlow) * uTraceryOpacity * richness;
 
-  // --- Volumetric Cathedral God-Rays Streaming from the Rose Medallion ---
-  float slowDrift = uTime * 0.07;
+  // --- Volumetric Cathedral God-Rays Streaming from the 12-Petal Rose Medallion ---
+  float slowDrift = uTime * 0.065;
   float rayBandA = sin(roseAng * 12.0 + slowDrift) * 0.5 + 0.5;
-  float rayBandB = sin(roseAng * 19.0 - slowDrift * 1.3 + 0.9) * 0.5 + 0.5;
-  float rayNoise = vtrNoise(vec2(roseAng * 6.5, roseR * 1.2 - slowDrift * 0.6));
+  float rayBandB = sin(roseAng * 24.0 - slowDrift * 1.25 + 0.8) * 0.5 + 0.5;
+  float rayNoise = vtrNoise(vec2(roseAng * 6.5, roseR * 1.25 - slowDrift * 0.55));
 
-  float shaftMask = pow(max(rayBandA, 1e-4), 3.2) * 0.55
-                  + pow(max(rayBandB, 1e-4), 5.0) * 0.28
-                  + rayNoise * 0.22;
+  float shaftMask = pow(max(rayBandA, 1e-4), 3.4) * 0.56
+                  + pow(max(rayBandB, 1e-4), 5.2) * 0.28
+                  + rayNoise * 0.18;
   // Downward sanctuary cone weighting so beams sweep diagonally across the cathedral nave
-  float downwardSweep = smoothstep(0.32, -0.55, roseVec.y) * 0.65 + 0.35;
-  float radialFalloff = exp(-roseR * 1.28) * downwardSweep;
+  float downwardSweep = (1.0 - smoothstep(-0.58, 0.30, roseVec.y)) * 0.68 + 0.32;
+  float radialFalloff = exp(-roseR * 1.38) * downwardSweep;
 
   float dustFbm = vtrFbm(centered * 8.5 + vec2(slowDrift * 0.3, -slowDrift * 0.5));
-  float godRays = shaftMask * radialFalloff * (0.72 + 0.48 * dustFbm) * uGodRayIntensity * (0.18 + 0.82 * richness + 0.22 * polish);
+  float beamVolume = shaftMask * radialFalloff * uGodRayIntensity * (0.16 + 0.84 * richness + 0.20 * polish);
+  float godRays = beamVolume * (0.68 + 0.46 * dustFbm);
 
-  vec3 sunbeamTint = mix(uDaylightColor, uIvoryColor, 0.42);
-  sunbeamTint = mix(sunbeamTint, uGoldColor, 0.22);
-  glassSanctuary += sunbeamTint * godRays * 0.34;
+  vec3 sunbeamTint = mix(uDaylightColor, uIvoryColor, 0.36);
+  sunbeamTint = mix(sunbeamTint, uGoldColor, 0.30);
+  glassSanctuary += sunbeamTint * godRays * 0.28;
 
-  // --- Warm Cathedral Obsidian Vignette ---
-  float vigRadius = length(centered * vec2(0.74, 0.94));
-  float vignette = 1.0 - smoothstep(0.36, 1.10, vigRadius) * uVignetteStrength;
-  vec3 deepObsidian = uObsidianColor * 0.42;
+  // --- Drifting Backlit Golden Cathedral Dust Motes Suspended in the Sunbeams ---
+  float moteTime = uTime * 0.18;
+  vec2 moteUvA = centered * 11.5 + vec2(-moteTime * 0.55 + sin(centered.y * 3.4 + moteTime * 1.1) * 0.24, -moteTime * 0.85);
+  vec2 moteUvB = centered * 21.0 + vec2(moteTime * 0.38 + cos(centered.y * 4.8 - moteTime * 0.9) * 0.20, -moteTime * 1.15 + 7.3);
+  vec2 moteUvC = centered * 35.0 + vec2(-moteTime * 0.24, -moteTime * 0.62 + 13.7);
+
+  vec3 moteCellA = vtrVoronoi(moteUvA, 0.96);
+  vec3 moteCellB = vtrVoronoi(moteUvB, 0.96);
+  vec3 moteCellC = vtrVoronoi(moteUvC, 0.96);
+
+  float twinkleA = 0.38 + 0.62 * sin(uTime * 1.7 + moteCellA.z * VTR_TAU);
+  float twinkleB = 0.35 + 0.65 * cos(uTime * 2.3 + moteCellB.z * VTR_TAU);
+  float twinkleC = 0.40 + 0.60 * sin(uTime * 3.1 + moteCellC.z * VTR_TAU);
+
+  float moteA = (1.0 - smoothstep(0.012, 0.072, moteCellA.x)) * step(0.76, moteCellA.z) * twinkleA;
+  float moteB = (1.0 - smoothstep(0.010, 0.056, moteCellB.x)) * step(0.79, moteCellB.z) * twinkleB;
+  float moteC = (1.0 - smoothstep(0.008, 0.044, moteCellC.x)) * step(0.83, moteCellC.z) * twinkleC;
+
+  float beamBacklight = smoothstep(0.03, 0.36, shaftMask * radialFalloff) * uGodRayIntensity;
+  float totalMotes = (moteA * 1.15 + moteB * 0.90 + moteC * 0.60) * (0.14 + 1.25 * beamBacklight) * richness * (0.85 + 0.35 * polish);
+  vec3 moteGold = mix(uGoldColor * 1.35, uIvoryColor * 1.25, 0.42);
+  glassSanctuary += moteGold * totalMotes * 0.62;
+
+  // --- Deep Warm Cathedral Obsidian Vignette (frames glowing foreground stage) ---
+  float vigRadius = length(centered * vec2(0.76, 0.96));
+  float vignette = 1.0 - smoothstep(0.30, 1.04, vigRadius) * uVignetteStrength;
+  vec3 deepObsidian = uObsidianColor * 0.28;
   glassSanctuary = mix(deepObsidian, glassSanctuary, clamp(vignette, 0.0, 1.0));
 
   vec3 finalColor = mix(glassSanctuary, greyBackdrop, grey);
@@ -603,33 +690,43 @@ void main() {
   float unitUvValid = step(-0.002, vUv.x) * step(vUv.x, 1.002)
                     * step(-0.002, vUv.y) * step(vUv.y, 1.002);
   float bw = max(uBevelWidth, 0.008);
-  float uvEdgeDist = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
+  float edgeX = min(vUv.x, 1.0 - vUv.x);
+  float edgeY = min(vUv.y, 1.0 - vUv.y);
+  float uvEdgeDist = min(edgeX, edgeY);
   float uvBevel = (1.0 - smoothstep(0.0, bw, uvEdgeDist)) * unitUvValid;
 
-  // Directional 4-facet chamfer normal tilts outward on each bevel side
+  // Sharp inner miter crease where flat crystal table meets the 45-deg chamfered bevel
+  float creaseDelta = (uvEdgeDist - bw * 0.86) / max(bw * 0.18, 0.0035);
+  float chamferCrease = exp(-(creaseDelta * creaseDelta)) * unitUvValid;
+  float chamferOuterLip = (1.0 - smoothstep(0.0, bw * 0.34, uvEdgeDist)) * unitUvValid;
+
+  // Directional 4-facet chamfer normal tilts outward crisply on each bevel side
   vec2 bevelTilt = vec2(
-    smoothstep(bw, 0.0, 1.0 - vUv.x) - smoothstep(bw, 0.0, vUv.x),
-    smoothstep(bw, 0.0, 1.0 - vUv.y) - smoothstep(bw, 0.0, vUv.y)
+    smoothstep(0.0, bw, vUv.x) - smoothstep(0.0, bw, 1.0 - vUv.x),
+    smoothstep(0.0, bw, vUv.y) - smoothstep(0.0, bw, 1.0 - vUv.y)
   ) * unitUvValid;
 
-  // Hand-rolled Murano blown-glass ripples & reamy striations (analytic gradient)
+  // Subtle internal hand-blown Murano glass undulation & reamy striations (analytic gradient)
   vec2 ripplePos = glassCoord * 2.15;
   float eps = 0.04;
-  float hCenter = vtrFbm(ripplePos + vec2(0.0, localTime * 0.035));
-  float hDx = vtrFbm(ripplePos + vec2(eps, localTime * 0.035)) - hCenter;
-  float hDy = vtrFbm(ripplePos + vec2(0.0, eps + localTime * 0.035)) - hCenter;
-  vec2 muranoGrad = vec2(hDx, hDy) / eps;
+  float hSwell = vtrFbm(ripplePos * 0.45 + vec2(localTime * 0.022, -localTime * 0.016));
+  float hCenter = vtrFbm(ripplePos + vec2(hSwell * 0.35, localTime * 0.035));
+  float hDx = vtrFbm(ripplePos + vec2(eps + hSwell * 0.35, localTime * 0.035)) - hCenter;
+  float hDy = vtrFbm(ripplePos + vec2(hSwell * 0.35, eps + localTime * 0.035)) - hCenter;
+  float reamyRipple = sin(glassCoord.x * 6.8 + glassCoord.y * 2.6 + hCenter * 4.2 + localTime * 0.18) * 0.5 + 0.5;
+  vec2 muranoGrad = vec2(hDx, hDy) / eps + vec2(cos(glassCoord.x * 6.8 + hCenter * 4.2), sin(glassCoord.y * 2.6 + hCenter * 3.1)) * 0.16;
 
   vec3 glassNormal = normalize(
-    N + vec3(bevelTilt * 0.95 + muranoGrad * 0.20 * richness, 0.0)
+    N + vec3(bevelTilt * 1.15 + muranoGrad * 0.24 * richness, 0.0)
   );
 
   float ndotv = clamp(abs(dot(glassNormal, V)), 0.0, 1.0);
-  float fresnel = pow(max(1.0 - ndotv, 1e-4), 2.6);
+  float fresnel = pow(max(1.0 - ndotv, 1e-4), 2.5);
   float bevelFactor = clamp(max(uvBevel, pow(max(1.0 - abs(dot(N, V)), 1e-4), 1.65)), 0.0, 1.0);
 
-  // Directional chamfer lighting: sunlit top-left bevel vs deep jewel-shadowed bottom-right bevel
-  float bevelSunCatch = clamp(dot(-bevelTilt, L.xy) * 1.35 + 0.35, 0.0, 1.6) * uvBevel;
+  // Directional chamfer lighting: sunlit top-left bevel + internal counter-bevel crystal bounce
+  float bevelSunCatch = clamp(dot(-bevelTilt, L.xy) * 1.48 + 0.32, 0.0, 1.75) * uvBevel;
+  float bevelBounce = clamp(dot(bevelTilt, L.xy) * 1.15 + 0.10, 0.0, 1.1) * uvBevel;
 
   // --- Greybox Representation (Phase 01: M1_greybox) ---
   float greyEdge = smoothstep(0.55, 0.92, bevelFactor);
@@ -639,8 +736,8 @@ void main() {
   greyColor *= 0.78 + 0.26 * clamp(dot(N, L), 0.0, 1.0);
 
   // --- Chromatic Aberration & Backlight Refraction ---
-  float dispStrength = (0.055 + 0.14 * bevelFactor + 0.09 * clamp(uPrismBoost, 0.0, 2.0)) * uRefraction * richness;
-  vec2 refractDir = glassNormal.xy + muranoGrad * 0.25;
+  float dispStrength = (0.058 + 0.16 * bevelFactor + 0.095 * clamp(uPrismBoost, 0.0, 2.0)) * uRefraction * richness;
+  vec2 refractDir = glassNormal.xy + muranoGrad * 0.28;
 
   float backR = vtrBacklightCaustic(worldCoord + refractDir * dispStrength * (uIor - 0.38), localTime);
   float backG = vtrBacklightCaustic(worldCoord + refractDir * dispStrength * (uIor - 0.52), localTime);
@@ -650,15 +747,15 @@ void main() {
   // Exact Beer-Lambert power-law transmittance: T(d) = baseTint^d preserves rich Murano jewel saturation
   vec3 baseTint = clamp(uGlassTint * vVertColor, vec3(0.004), vec3(0.995));
   float reamyStreak = vtrNoise(vec2(glassCoord.x * 5.5 + hCenter * 2.2, glassCoord.y * 1.4));
-  float opticalDepth = mix(1.18, 0.62, bevelSunCatch * 0.65) * (0.82 + 0.38 * hCenter + 0.16 * reamyStreak);
+  float opticalDepth = mix(1.22, 0.56, bevelSunCatch * 0.68) * (0.78 + 0.34 * hCenter + 0.14 * hSwell + 0.14 * reamyStreak + 0.08 * reamyRipple);
   vec3 jewelTransmittance = pow(baseTint, vec3(opticalDepth));
 
-  vec3 backlightRadiance = mix(vec3(0.62), uDaylightColor * 1.38, refractedCaustic);
+  vec3 backlightRadiance = mix(vec3(0.58), uDaylightColor * 1.44, refractedCaustic);
   vec3 glassColor = jewelTransmittance * backlightRadiance;
 
   // Chromatic aberration edge fringe along the chiseled bevel
-  vec3 chromaSplit = vec3(backR - backG, 0.0, backB - backG) * (0.55 + 0.75 * bevelFactor) * richness;
-  glassColor += chromaSplit * mix(baseTint, uDaylightColor, 0.6) * 0.75;
+  vec3 chromaSplit = vec3(backR - backG, 0.0, backB - backG) * (0.60 + 0.85 * bevelFactor) * richness;
+  glassColor += chromaSplit * mix(baseTint, uDaylightColor, 0.62) * 0.82;
 
   // --- Seed Air Bubbles (sparse antique Murano micro-bubbles with crescent highlights) ---
   vec3 bubbleCell = vtrVoronoi(glassCoord * 8.5 + muranoGrad * 0.22, 0.94);
@@ -666,7 +763,7 @@ void main() {
   float bubbleRing = smoothstep(bubbleR, bubbleR * 0.62, bubbleCell.x)
                    * smoothstep(bubbleR * 0.25, bubbleR * 0.68, bubbleCell.x)
                    * step(0.84, bubbleCell.z);
-  glassColor += mix(baseTint, uDaylightColor, 0.78) * bubbleRing * 0.45 * richness;
+  glassColor += mix(baseTint, uDaylightColor, 0.78) * bubbleRing * 0.48 * richness;
 
   // --- Amber Time-Trap Glass Transformation (uAmberFactor) ---
   if (amberClamp > 0.001) {
@@ -674,20 +771,48 @@ void main() {
     float ambR = length(ambCenter);
     float ambAng = atan(ambCenter.y, abs(ambCenter.x) < 1e-5 ? 1e-5 : ambCenter.x);
 
-    // Slowed viscous Baltic honey ripples + rotating Art Nouveau temporal astrolabe rings
-    float honeyWave = sin(ambR * 13.0 - uTime * 0.52 + hCenter * 4.2) * 0.5 + 0.5;
-    float ringA = (1.0 - smoothstep(0.0, 0.026, abs(ambR - 0.44)))
-                * (0.45 + 0.55 * step(0.2, sin(ambAng * 16.0 + uTime * 0.24)));
-    float ringB = (1.0 - smoothstep(0.0, 0.022, abs(ambR - 0.68)))
-                * (0.5 + 0.5 * step(0.35, sin(ambAng * 28.0 - uTime * 0.18)));
-    float radialHand = (1.0 - smoothstep(0.0, 0.018, abs(sin(ambAng * 3.0 - uTime * 0.11)) * ambR))
-                     * smoothstep(0.12, 0.25, ambR) * (1.0 - smoothstep(0.62, 0.70, ambR));
+    // Rich stratified Baltic honey resin layers + deep warm internal core glow
+    float resinStrataA = vtrFbm(ambCenter * 2.4 + vec2(hSwell * 0.85, -uTime * 0.024));
+    float resinStrataB = vtrFbm(ambCenter * 5.2 - vec2(uTime * 0.018, resinStrataA * 0.9));
+    float honeyWave = sin(ambR * 12.0 - uTime * 0.44 + resinStrataA * 5.2) * 0.5 + 0.5;
+    float coreWarmth = exp(-ambR * 1.9) * (0.82 + 0.18 * sin(uTime * 1.55));
+    vec3 resinFleck = vtrVoronoi(ambCenter * 9.5 + vec2(resinStrataA * 0.4), 0.94);
+    float amberInclusion = (1.0 - smoothstep(0.018, 0.062, resinFleck.x)) * step(0.82, resinFleck.z);
 
-    vec3 honeyBody = mix(uAmberDeepColor, uAmberColor, 0.28 + 0.68 * hCenter);
-    honeyBody = mix(honeyBody, uAmberHoneyColor, honeyWave * 0.42 + bevelSunCatch * 0.28);
-    honeyBody += mix(uAmberHoneyColor, uGoldGlintColor, 0.55) * (ringA * 0.65 + ringB * 0.72 + radialHand * 0.38);
+    // Rotating golden clock-face markings: outer 12-hour dial, inner 60-tick escapement & gilded hands
+    float outerBezel = 1.0 - smoothstep(0.006, 0.022, abs(ambR - 0.78));
+    float midBezel = 1.0 - smoothstep(0.005, 0.018, abs(ambR - 0.52));
+    float innerPivot = 1.0 - smoothstep(0.005, 0.018, abs(ambR - 0.13));
+    float pivotJewel = 1.0 - smoothstep(0.02, 0.065, ambR);
 
-    glassColor = mix(glassColor, honeyBody, amberClamp * (0.76 + 0.22 * richness));
+    float hourAngle = ambAng + uTime * 0.075;
+    float hourTicks = pow(max(abs(cos(hourAngle * 6.0)), 1e-4), 36.0)
+                    * smoothstep(0.64, 0.67, ambR) * (1.0 - smoothstep(0.76, 0.79, ambR));
+    float minuteTicks = pow(max(abs(cos((ambAng - uTime * 0.13) * 18.0)), 1e-4), 24.0)
+                      * smoothstep(0.45, 0.47, ambR) * (1.0 - smoothstep(0.52, 0.54, ambR));
+
+    // Directional rotating golden hour & minute hands
+    float hHandAng = ambAng - uTime * 0.16;
+    float mHandAng = ambAng + uTime * 0.52;
+    float hourHand = (1.0 - smoothstep(0.006, 0.020, abs(sin(hHandAng)) * ambR))
+                   * step(0.0, cos(hHandAng)) * smoothstep(0.08, 0.12, ambR) * (1.0 - smoothstep(0.44, 0.49, ambR));
+    float minuteHand = (1.0 - smoothstep(0.004, 0.013, abs(sin(mHandAng)) * ambR))
+                     * step(0.0, cos(mHandAng)) * smoothstep(0.08, 0.12, ambR) * (1.0 - smoothstep(0.68, 0.74, ambR));
+
+    float clockDialMask = clamp(
+      outerBezel * 0.68 + midBezel * 0.55 + innerPivot * 0.75 + pivotJewel * 0.90
+      + hourTicks * 0.95 + minuteTicks * 0.60 + hourHand * 0.92 + minuteHand * 0.85,
+      0.0,
+      1.35
+    );
+
+    vec3 honeyBody = mix(uAmberDeepColor * 0.62, uAmberDeepColor * 1.15, smoothstep(0.15, 0.85, resinStrataA));
+    honeyBody = mix(honeyBody, uAmberColor * 1.18, smoothstep(0.22, 0.80, resinStrataB * 0.65 + (1.0 - ambR) * 0.45));
+    honeyBody = mix(honeyBody, uAmberHoneyColor * 1.25, clamp(honeyWave * 0.34 + coreWarmth * 0.62 + bevelSunCatch * 0.28, 0.0, 1.0));
+    honeyBody += uAmberHoneyColor * amberInclusion * 0.55;
+    honeyBody += mix(uGoldColor * 1.15, uGoldGlintColor * 1.35, 0.52) * clockDialMask * (0.72 + 0.35 * richness + 0.18 * polish);
+
+    glassColor = mix(glassColor, honeyBody, amberClamp * (0.80 + 0.18 * richness));
   }
 
   // --- Crystal Prism Spectral Dispersion Boost (uPrismBoost) ---
@@ -700,8 +825,8 @@ void main() {
       + localTime * 0.06
     );
     vec3 rainbow = vtrPrismSpectrum(dispersionPhase);
-    float prismMask = clamp(bevelSunCatch * 0.75 + bevelFactor * 0.45 + fresnel * 0.8 + abs(backR - backB) * 1.5, 0.0, 1.0);
-    glassColor += rainbow * prismMask * prismAmt * (0.48 + 0.22 * polish);
+    float prismMask = clamp(bevelSunCatch * 0.78 + chamferCrease * 0.55 + bevelFactor * 0.42 + fresnel * 0.82 + abs(backR - backB) * 1.5, 0.0, 1.0);
+    glassColor += rainbow * prismMask * prismAmt * (0.50 + 0.24 * polish);
   }
 
   // --- Organic Branched Voronoi Fragility Fracture Veins (uCrackAmount) ---
@@ -736,31 +861,42 @@ void main() {
     glassColor = mix(glassColor, fractureGlint, crackVeinMask * (0.72 + 0.22 * richness));
   }
 
-  // --- Chiseled Bevel Specular Highlight & Dark Iron Lead Came Border ---
+  // --- Chiseled 3D Chamfered Bevel Specular Highlight & Dark Iron Lead Came Border ---
   vec3 H = normalize(L + V);
-  float spec = pow(max(dot(glassNormal, H), 1e-4), 46.0);
-  glassColor += mix(uDaylightColor, vec3(1.0), 0.55) * (spec * 0.85 + bevelSunCatch * 0.24 + fresnel * 0.26) * richness;
+  float specTight = pow(max(dot(glassNormal, H), 1e-4), 120.0);
+  float specBroad = pow(max(dot(glassNormal, H), 1e-4), 34.0);
+  float chamferEdgeGlint = chamferCrease * (0.48 + 0.95 * bevelSunCatch) + chamferOuterLip * (0.35 + 0.55 * bevelSunCatch);
+  vec3 crystalHighlight = mix(uDaylightColor, vec3(1.0), 0.68);
+  glassColor += crystalHighlight * (specTight * 1.45 + specBroad * 0.52 + bevelSunCatch * 0.34 + chamferEdgeGlint * 0.56 + fresnel * 0.28) * richness;
+  glassColor += mix(baseTint * 1.35, uDaylightColor, 0.55) * bevelBounce * 0.24 * richness;
 
-  float outerLeadMask = smoothstep(0.76, 0.98, bevelFactor);
-  glassColor = mix(glassColor, uLeadColor * 0.85, outerLeadMask * 0.62 * richness);
+  float outerLeadMask = smoothstep(0.78, 0.98, bevelFactor);
+  glassColor = mix(glassColor, uLeadColor * 0.82, outerLeadMask * 0.64 * richness);
 
-  // --- Molten Kintsugi Gold Seam & Solder Glow (uGoldGlow: 1.0 -> 0.35) ---
+  // --- Molten Kintsugi Gold Seam, Corner Pools & Liquid Specular Glow (uGoldGlow: 1.0 -> 0.35) ---
   float goldAmt = max(uGoldGlow, 0.0) * mix(0.35, 1.0, richness);
   if (goldAmt > 0.001) {
-    float goldWave = vtrFbm(glassCoord * 5.2 - vec2(uTime * 0.55, uTime * 0.38));
-    // Crisp metallic Kintsugi rim bead along outer seam + flowing molten gold inside fracture veins
-    float rimBead = smoothstep(0.62, 0.90, bevelFactor);
+    float goldWave = vtrFbm(glassCoord * 5.6 - vec2(uTime * 0.55, uTime * 0.38));
+    // Crisp metallic Kintsugi rim bead along outer seam + gleaming molten gold corner pools + fracture veins
+    float rimBead = smoothstep(0.64, 0.90, bevelFactor);
     float innerBeadSpine = smoothstep(0.84, 0.99, bevelFactor);
-    float goldMask = clamp(max(rimBead * (0.65 + 0.35 * goldWave), crackVeinMask * 1.15), 0.0, 1.0);
+    float cornerPoolRaw = (1.0 - smoothstep(0.0, bw * 2.45, edgeX)) * (1.0 - smoothstep(0.0, bw * 2.45, edgeY)) * unitUvValid;
+    float cornerPool = smoothstep(0.14, 0.72, cornerPoolRaw * (0.78 + 0.45 * goldWave));
+    float cornerHighlight = smoothstep(0.45, 0.95, cornerPoolRaw);
 
-    vec3 metallicGold = mix(uBronzeColor, uGoldColor, smoothstep(0.15, 0.65, goldMask));
-    metallicGold = mix(metallicGold, uGoldSolderColor, goldWave * 0.65);
-    float hotSpine = clamp(innerBeadSpine * 0.75 + crackVeinMask * 0.65, 0.0, 1.0)
-                   * (0.6 + 0.4 * sin(uTime * 4.8 + goldWave * VTR_TAU));
-    metallicGold = mix(metallicGold, uGoldGlintColor, hotSpine);
+    float goldMask = clamp(max(max(rimBead * (0.68 + 0.32 * goldWave), cornerPool * 1.08), crackVeinMask * 1.15), 0.0, 1.0);
+    vec3 goldNormal = normalize(glassNormal + vec3(bevelTilt * 0.55 + (goldWave - 0.5) * 0.28, 0.0));
+    float goldSpec = pow(max(dot(goldNormal, H), 1e-4), 64.0);
 
-    glassColor = mix(glassColor, metallicGold, clamp(goldMask * min(goldAmt, 1.0) * 0.92, 0.0, 0.95));
-    glassColor += metallicGold * goldMask * goldAmt * (0.42 + 0.32 * polish);
+    vec3 metallicGold = mix(uBronzeColor * 0.85, uGoldColor * 1.10, smoothstep(0.12, 0.60, goldMask));
+    metallicGold = mix(metallicGold, uGoldSolderColor * 1.12, clamp(goldWave * 0.58 + cornerPool * 0.42, 0.0, 1.0));
+    float hotSpine = clamp(innerBeadSpine * 0.72 + cornerHighlight * 0.88 + crackVeinMask * 0.65, 0.0, 1.0)
+                   * (0.65 + 0.35 * sin(uTime * 4.8 + goldWave * VTR_TAU));
+    metallicGold = mix(metallicGold, uGoldGlintColor * 1.20, hotSpine);
+    metallicGold += uGoldGlintColor * (goldSpec * 1.35 + cornerHighlight * 0.55);
+
+    glassColor = mix(glassColor, metallicGold, clamp(goldMask * min(goldAmt, 1.0) * 0.94, 0.0, 0.96));
+    glassColor += metallicGold * goldMask * goldAmt * (0.48 + 0.36 * polish);
   }
 
   // Phase 02 ('mechanics') clean readable intermediate tint
@@ -911,37 +1047,43 @@ void main() {
   float signedCross = mix(0.0, (vUv.y - 0.5) * 2.0, hasRibbonWidth);
   float radialCross = abs(signedCross);
 
-  // Hand-brushed urushi lacquer & molten gold bead thickness modulation
+  // Hand-brushed urushi lacquer & molten gold bead thickness modulation + corner/endpoint pooling
+  float endProximity = 1.0 - smoothstep(0.0, 0.16, min(vUv.x, 1.0 - vUv.x));
+  float cornerPool = endProximity * hasRibbonWidth * (0.65 + 0.35 * sin(vUv.y * VTR_PI));
   float beadNoise = vtrFbm(vec2(alongCoord * 1.5 - uTime * uFlowSpeed * 0.5, uTime * 0.22));
-  float dynamicEdge = 0.72 + 0.26 * beadNoise;
-  float ribbonAlpha = 1.0 - smoothstep(dynamicEdge * 0.62, dynamicEdge, radialCross);
+  float dynamicEdge = clamp(0.74 + 0.22 * beadNoise + cornerPool * 0.14, 0.55, 0.99);
+  float ribbonAlpha = 1.0 - smoothstep(dynamicEdge * 0.64, dynamicEdge, radialCross);
+  float urushiSkirt = smoothstep(dynamicEdge * 0.66, dynamicEdge * 0.94, radialCross) * ribbonAlpha;
 
   // Greybox clean drafting cut line
   float dash = step(0.28, fract(alongCoord * 1.6 - uTime * 0.8));
   vec3 greyLine = uGreyWireColor * (0.8 + 0.2 * dash);
 
-  // 3D cylindrical normal across the molten gold bead for authentic metallic specular reflection
+  // 3D cylindrical meniscus normal across the molten gold bead for razor-sharp liquid metallic specular
   float normY = clamp(signedCross / max(dynamicEdge, 0.1), -1.0, 1.0);
   float normZ = sqrt(max(1.0 - normY * normY, 0.0));
-  float metalRipple = (vtrNoise(vec2(alongCoord * 6.5 - uTime * uFlowSpeed * 2.8, signedCross * 3.0)) - 0.5) * 0.35;
-  vec3 beadNormal = normalize(vec3(metalRipple, normY * 0.85, normZ));
-  vec3 lightVec = normalize(vec3(-0.3, 0.55, 0.78));
-  float metalSpec = pow(max(dot(beadNormal, lightVec), 1e-4), 18.0);
+  float metalRipple = (vtrNoise(vec2(alongCoord * 7.2 - uTime * uFlowSpeed * 2.8, signedCross * 3.4)) - 0.5) * 0.38;
+  vec3 beadNormal = normalize(vec3(metalRipple, normY * 0.90, normZ));
+  vec3 lightVec = normalize(vec3(-0.32, 0.56, 0.76));
+  float metalSpecBroad = pow(max(dot(beadNormal, lightVec), 1e-4), 16.0);
+  float metalSpecSharp = pow(max(dot(beadNormal, lightVec), 1e-4), 68.0);
 
-  float flowPulse = sin(alongCoord * 3.4 - uTime * uFlowSpeed * 2.6 + beadNoise * 5.0) * 0.5 + 0.5;
-  float breath = 0.86 + 0.14 * sin(uTime * uPulseSpeed * 2.5 + alongCoord * 0.8);
+  float flowPulse = sin(alongCoord * 3.6 - uTime * uFlowSpeed * 2.7 + beadNoise * 5.2) * 0.5 + 0.5;
+  float breath = 0.88 + 0.12 * sin(uTime * uPulseSpeed * 2.5 + alongCoord * 0.8);
 
-  // Deep burnished urushi-bronze base -> 24k Venetian gold -> hot orange-gold solder -> bright specular ridge
-  vec3 goldBody = mix(uBronzeColor * 0.65, uGoldColor, smoothstep(0.95, 0.28, radialCross));
-  goldBody = mix(goldBody, uSolderColor, flowPulse * 0.58 * normZ);
-  goldBody += uGlintColor * metalSpec * (0.95 + 0.35 * flowPulse);
+  // Deep burnished urushi-bronze contact rim -> 24k liquid Venetian gold -> hot solder core -> razor specular crest
+  vec3 goldBody = mix(uBronzeColor * 0.42, uGoldColor * 1.08, 1.0 - smoothstep(0.24, 0.92, radialCross));
+  goldBody = mix(goldBody, uBronzeColor * 0.30, urushiSkirt * 0.75);
+  goldBody = mix(goldBody, uSolderColor * 1.15, clamp((flowPulse * 0.62 + cornerPool * 0.48) * normZ, 0.0, 1.0));
+  goldBody += uGlintColor * (metalSpecBroad * 0.82 + metalSpecSharp * 1.55) * (0.95 + 0.35 * flowPulse + 0.45 * cornerPool);
+  goldBody += uCoreColor * pow(max(normZ, 1e-4), 6.0) * (0.28 + 0.42 * cornerPool);
 
-  // Kinpun (24k gold-dust flecks sparkling along the flowing molten vein)
-  float sparkleField = vtrNoise(vec2(alongCoord * 20.0 - uTime * uFlowSpeed * 3.6, signedCross * 7.5));
-  float kinpunSparkle = smoothstep(0.83, 0.97, sparkleField) * normZ;
-  goldBody += uCoreColor * kinpunSparkle * (1.35 + 0.5 * polish);
+  // Kinpun (24k gold-dust flecks sparkling along the flowing molten vein & corner pools)
+  float sparkleField = vtrNoise(vec2(alongCoord * 22.0 - uTime * uFlowSpeed * 3.6, signedCross * 8.0));
+  float kinpunSparkle = smoothstep(0.81, 0.96, sparkleField) * normZ;
+  goldBody += uCoreColor * kinpunSparkle * (1.50 + 0.55 * polish);
 
-  goldBody *= breath * uIntensity * vVertColor * (0.88 + 0.40 * richness + 0.18 * polish);
+  goldBody *= breath * uIntensity * vVertColor * (0.90 + 0.42 * richness + 0.20 * polish);
 
   vec3 finalColor = mix(goldBody, greyLine, grey);
   float finalAlpha = clamp(mix(ribbonAlpha, 1.0 - smoothstep(0.68, 0.96, radialCross), grey) * uOpacity, 0.0, 1.0);
@@ -1054,17 +1196,17 @@ void main() {
   float richness = vtrShaderRichness(uGreybox, uPhase);
   float polish = vtrFinalPolish(uGreybox, uPhase);
 
-  // Support both Mesh/InstancedMesh streams/droplets and THREE.Points particle clouds
+  // Support Mesh/InstancedMesh streams & CircleGeometry glass-bead droplets + THREE.Points clouds
   vec2 localUv = uIsPoints > 0.5 ? vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y) : vUv;
+  vec2 beadDelta = (localUv - 0.5) * 2.0;
+  float beadR = length(beadDelta);
   float pointMask = 1.0;
-  float dropletLens = 0.0;
   if (uIsPoints > 0.5) {
-    vec2 ptDelta = localUv - 0.5;
-    float ptR = length(ptDelta) * 2.0;
-    if (ptR > 1.0) discard;
-    pointMask = 1.0 - smoothstep(0.70, 1.0, ptR);
-    dropletLens = 1.0 - ptR * ptR;
+    if (beadR > 1.0) discard;
+    pointMask = 1.0 - smoothstep(0.76, 1.0, beadR);
   }
+  float beadInside = 1.0 - smoothstep(0.92, 1.04, beadR);
+  float dropletLens = max(1.0 - beadR * beadR, 0.0) * beadInside;
 
   float coordScale = vtrAutoScale(vWorldPos);
   vec2 flowDir = length(uFlowDir) > 1e-4 ? normalize(uFlowDir) : vec2(0.0, -1.0);
@@ -1090,22 +1232,48 @@ void main() {
   vec3 softVoro = vtrVoronoi(vec2(sAlong * 1.8 - waterTime * 1.8, (sAcross + fbmA * 0.25) * 2.6), 0.92);
   float smoothCaustic = pow(max(1.0 - softVoro.x * 0.82, 1e-4), 3.4);
 
+  // 3D Murano glass-bead lens normal for spherical specular catchlight & vivid internal refraction
+  float beadZ = sqrt(max(1.0 - min(dot(beadDelta, beadDelta), 0.98), 0.02));
+  vec2 liquidPerturb = vec2(fbmA - 0.5, fbmB - 0.5) * 0.24;
+  vec3 beadNormal = normalize(vec3(beadDelta * 0.88 + liquidPerturb, beadZ));
+  vec3 beadKeyLight = normalize(vec3(-0.46, 0.70, 0.54));
+  vec3 beadView = vec3(0.0, 0.0, 1.0);
+  vec3 beadHalf = normalize(beadKeyLight + beadView);
+
+  float beadFresnel = pow(max(1.0 - beadNormal.z, 1e-4), 2.1) * beadInside;
+  float beadSpecSharp = pow(max(dot(beadNormal, beadHalf), 1e-4), 92.0) * beadInside;
+  float beadSpecSoft = pow(max(dot(beadNormal, beadHalf), 1e-4), 18.0) * beadInside;
+  float beadPinGlint = pow(max(dot(beadNormal, normalize(vec3(0.46, -0.54, 0.70))), 1e-4), 72.0) * beadInside;
+
+  // Lower-right transmitted internal caustic crescent (refracted sunlight focused inside a glass bead)
+  vec2 refractFocusDir = normalize(vec2(0.52, -0.85));
+  float internalCausticCrescent = smoothstep(-0.08, 0.88, dot(beadDelta, refractFocusDir))
+                                * smoothstep(0.22, 0.82, beadR)
+                                * (1.0 - smoothstep(0.84, 1.0, beadR));
+
   float crossRibbon = step(0.002, localUv.y) * step(localUv.y, 0.998) * (abs(localUv.y - 0.5) * 2.0);
-  float bankFoam = smoothstep(0.58, 0.94, crossRibbon) * (0.5 + 0.5 * fbmB);
+  float bankFoam = smoothstep(0.62, 0.96, crossRibbon) * (0.5 + 0.5 * fbmB);
 
-  // Deep Murano cobalt -> turquoise refraction shimmer -> curved Art Nouveau seafoam filaments
-  vec3 waterBody = mix(uAbyssColor, uDeepColor, 0.30 + 0.70 * fbmA);
-  float turquoiseShift = clamp(fbmB * 0.72 + smoothCaustic * 0.65 + dropletLens * 0.45, 0.0, 1.0);
-  waterBody = mix(waterBody, uShimmerColor, turquoiseShift);
+  // Deep jewel abyssal cobalt rim -> vibrant cobalt-turquoise internal refraction -> silky seafoam filaments
+  vec3 waterBody = mix(uAbyssColor * 0.82, uDeepColor * 1.18, 0.28 + 0.72 * fbmA);
+  float turquoiseShift = clamp(fbmB * 0.68 + smoothCaustic * 0.62 + dropletLens * 0.55 + internalCausticCrescent * 0.85, 0.0, 1.0);
+  waterBody = mix(waterBody, uShimmerColor * 1.28, turquoiseShift);
 
-  float filamentCrest = pow(max(liquidRibbon * fbmB, 1e-4), 2.6) * 1.35;
-  float foamMask = clamp((filamentCrest + smoothCaustic * 0.45 + bankFoam * 0.75) * uFoamAmount, 0.0, 1.0);
-  waterBody = mix(waterBody, uFoamColor, foamMask * (0.42 + 0.55 * richness));
+  // Deepen the grazing meniscus rim like real blown cobalt glass beads for crisp edge readability
+  waterBody = mix(waterBody, uAbyssColor * 0.62, beadFresnel * 0.58 * richness);
+  // Vivid turquoise-cyan internal caustic glow in the lower-right refracted belly of the bead
+  waterBody += mix(uShimmerColor, uFoamColor, 0.42) * internalCausticCrescent * (0.72 + 0.28 * polish) * richness;
 
-  // Specular sunlit water glints & slight chromatic turquoise dispersion
+  float filamentCrest = pow(max(liquidRibbon * fbmB, 1e-4), 2.5) * 1.38;
+  float foamMask = clamp((filamentCrest + smoothCaustic * 0.48 + bankFoam * 0.55) * uFoamAmount, 0.0, 1.0);
+  waterBody = mix(waterBody, uFoamColor, foamMask * (0.38 + 0.52 * richness));
+
+  // Glass-bead glossy top-left specular catchlight + sunlit micro-glints
   float glintNoise = vtrNoise(currentB * 3.8);
-  float sunGlint = smoothstep(0.84, 0.97, glintNoise) * (0.5 + 0.5 * liquidRibbon);
-  waterBody += mix(uFoamColor, uGoldGlintColor, 0.22) * sunGlint * (0.9 + 0.35 * polish) * richness;
+  float sunGlint = smoothstep(0.83, 0.97, glintNoise) * (0.5 + 0.5 * liquidRibbon);
+  vec3 beadSpecTint = mix(uFoamColor, vec3(1.0), 0.72);
+  waterBody += beadSpecTint * (beadSpecSharp * 1.65 + beadSpecSoft * 0.30 + beadPinGlint * 0.48) * (0.85 + 0.30 * polish) * richness;
+  waterBody += mix(uFoamColor, uGoldGlintColor, 0.22) * sunGlint * (0.95 + 0.35 * polish) * richness;
   waterBody *= vVertColor;
 
   // Greybox functional prototype blue stream
@@ -1113,8 +1281,8 @@ void main() {
   vec3 greyWater = mix(uGreyWaterColor, uGreyWaterColor * 1.32, flowChevron * 0.35);
 
   vec3 finalColor = mix(waterBody, greyWater, grey);
-  float softStreamBank = 1.0 - smoothstep(0.82, 1.0, crossRibbon) * 0.55;
-  float finalAlpha = clamp((uOpacity + foamMask * 0.10) * pointMask * softStreamBank, 0.0, 1.0);
+  float softStreamBank = 1.0 - smoothstep(0.88, 1.0, crossRibbon) * 0.24;
+  float finalAlpha = clamp((uOpacity + foamMask * 0.08 + beadSpecSharp * 0.14) * pointMask * softStreamBank, 0.0, 1.0);
 
   gl_FragColor = vec4(max(finalColor, vec3(0.0)), finalAlpha);
   #include <tonemapping_fragment>
@@ -1234,20 +1402,37 @@ void main() {
     vtrFbm(p + vec2(magmaTime * 0.20, -magmaTime * 0.15)),
     vtrFbm(p + vec2(-magmaTime * 0.17, magmaTime * 0.22) + vec2(5.2, 1.3))
   );
-  vec2 warpedP = p + (warpA - 0.5) * 1.45;
-  float magmaField = vtrFbm(warpedP * 1.55 - vec2(0.0, magmaTime * 0.26));
+  vec2 warpedP = p + (warpA - 0.5) * 1.48;
+  float magmaField = vtrFbm(warpedP * 1.65 - vec2(0.0, magmaTime * 0.28));
 
-  // Slow-bubbling Voronoi magma crust plates & incandescent fissures
-  vec3 crustCells = vtrVoronoi(warpedP * 1.75, 0.9);
-  float fissure = 1.0 - smoothstep(0.012, 0.14, crustCells.y);
-  float bubblePulse = sin(magmaTime * 2.2 + crustCells.z * VTR_TAU) * 0.5 + 0.5;
-  float hotPocket = (1.0 - smoothstep(0.05, 0.25, crustCells.x)) * pow(max(bubblePulse, 1e-4), 2.2) * 0.6;
+  // Multi-scale tectonic Voronoi basalt crust plates & scorching ruby-gold fissures
+  vec3 crustCells = vtrVoronoi(warpedP * 1.75, 0.90);
+  vec3 subCrust = vtrVoronoi(warpedP * 3.85 + vec2(3.7, -2.1), 0.92);
+  float primaryFissure = 1.0 - smoothstep(0.008, 0.105, crustCells.y);
+  float incandescentSpine = 1.0 - smoothstep(0.003, 0.036, crustCells.y);
+  float branchFissure = (1.0 - smoothstep(0.005, 0.056, subCrust.y)) * smoothstep(0.30, 0.78, magmaField);
+  float bubblePulse = sin(magmaTime * 2.4 + crustCells.z * VTR_TAU) * 0.5 + 0.5;
+  float hotPocket = (1.0 - smoothstep(0.04, 0.20, crustCells.x)) * pow(max(bubblePulse, 1e-4), 2.8) * 0.72;
 
-  float heat = clamp(fissure * 0.85 + magmaField * 0.52 + hotPocket, 0.0, 1.3) * uHeatIntensity;
+  // Deep blackened cooled basalt plates with subtle volcanic slag micro-relief
+  float basaltRelief = vtrFbm(warpedP * 6.8 + vec2(1.9, -4.3));
+  vec3 blackenedBasalt = mix(vec3(0.012, 0.007, 0.010), uCrustColor * 0.34, basaltRelief * 0.78);
+  // Subtle volcanic obsidian sheen along plate ridges away from fissures
+  float crustMask = smoothstep(0.05, 0.22, crustCells.y);
+  blackenedBasalt += vec3(0.045, 0.020, 0.024) * smoothstep(0.62, 0.92, basaltRelief) * crustMask;
 
-  vec3 lavaGlass = mix(uCrustColor, uRubyColor, smoothstep(0.16, 0.60, heat));
-  lavaGlass = mix(lavaGlass, uEmberColor, smoothstep(0.54, 0.92, heat));
-  lavaGlass = mix(lavaGlass, uCoreColor, smoothstep(0.84, 1.18, heat) * (0.72 + 0.28 * polish));
+  float veinHeat = clamp(
+    primaryFissure * 1.08 + branchFissure * 0.72 + incandescentSpine * 0.55 + hotPocket * 0.85 + magmaField * 0.24,
+    0.0,
+    1.65
+  ) * uHeatIntensity;
+
+  vec3 lavaGlass = mix(blackenedBasalt, uCrustColor * 0.85, smoothstep(0.14, 0.36, veinHeat));
+  lavaGlass = mix(lavaGlass, uRubyColor * 1.38, smoothstep(0.32, 0.66, veinHeat));
+  lavaGlass = mix(lavaGlass, uEmberColor * 1.55, smoothstep(0.62, 0.96, veinHeat));
+  lavaGlass = mix(lavaGlass, uCoreColor * 1.85, smoothstep(0.92, 1.32, veinHeat) * (0.78 + 0.26 * polish));
+  // Extra white-hot molten ruby-gold core flash directly along the deepest magma vein centerlines
+  lavaGlass += mix(uEmberColor, uCoreColor * 1.75, 0.72) * (incandescentSpine * 0.85 + branchFissure * 0.38) * uHeatIntensity * (0.85 + 0.25 * polish);
 
   // Vitray beveled ruby sheen & dark iron lead came rim
   float unitUv = step(-0.002, vUv.x) * step(vUv.x, 1.002) * step(-0.002, vUv.y) * step(vUv.y, 1.002);
@@ -1255,8 +1440,8 @@ void main() {
   float bevel = (1.0 - smoothstep(0.0, 0.075, edgeDist)) * unitUv;
   float fresnel = pow(max(1.0 - abs(dot(normalize(vWorldNormal), normalize(vViewDir))), 1e-4), 2.5);
 
-  lavaGlass += uEmberColor * (fresnel * 0.35 + bevel * 0.24) * richness;
-  lavaGlass = mix(lavaGlass, uLeadColor * 0.85, smoothstep(0.78, 0.98, bevel) * 0.68 * richness);
+  lavaGlass += mix(uEmberColor, uCoreColor, 0.35) * (fresnel * 0.42 + bevel * 0.30) * richness;
+  lavaGlass = mix(lavaGlass, uLeadColor * 0.72, smoothstep(0.78, 0.98, bevel) * 0.74 * richness);
   lavaGlass *= vVertColor;
 
   // Greybox readable hazard striping

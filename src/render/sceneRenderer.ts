@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { PointerVisualState } from '../input/inputController.ts';
 import { CameraRig, Spring1D, Spring2D } from '../sim/spring.ts';
 import {
@@ -18,6 +19,7 @@ import {
   createKintsugiSeamMaterial, createLavaHazardMaterial, createSolarBeamMaterial,
   createWaterStreamMaterial, syncVitreumMaterials,
 } from './shaders.ts';
+import { createVitreumTextures, type VitreumTexturePack } from './textures.ts';
 import { VfxSystem } from './vfx.ts';
 
 export type PointerOverlayState = PointerVisualState;
@@ -111,6 +113,9 @@ class Inks {
   readonly plane = new THREE.PlaneGeometry(CELL, CELL);
   readonly disc = new THREE.CircleGeometry(CELL / 2, 16);
   readonly ring = new THREE.RingGeometry(CELL * 0.44, CELL / 2, 40);
+  // Keep the front of each relief below the lead, cage and solder layers.
+  readonly masonry = new RoundedBoxGeometry(CELL, CELL, 5, 1, 2.2).translate(0, 0, -2.5);
+  readonly rail = new RoundedBoxGeometry(CELL, 6, 5, 2, 2.1).scale(1, CELL / 6, 1);
   readonly materials = new Set<THREE.Material>();
 
   private ink(z: number, material: THREE.Material, geometry: THREE.BufferGeometry = this.plane): Brush {
@@ -129,10 +134,12 @@ class Inks {
     preset: 'crystal', opacity: 0.31, goldGlow: 0.48, bevelWidth: 0.065, prismBoost: 1.25,
   }));
   readonly block = this.ink(-6, flat());
-  readonly stone = this.ink(-6, createGlassShardMaterial({
+  readonly stone: Brush;
+  readonly obsidian: Brush;
+  readonly frost: Brush;
+  readonly emerald = this.ink(-6, createGlassShardMaterial({
     tint: WHITE, opacity: 0.98, prismBoost: 0.06, lightDir: [0.65, -0.76, 0.08],
   }));
-  readonly frost = this.ink(-6, createGlassShardMaterial({ preset: 'glacier', crackAmount: 0.65 }));
   readonly amber = this.ink(-6, createGlassShardMaterial({ preset: 'amber', amberFactor: 1, bevelWidth: 0.04 }));
   readonly lava = this.ink(-6, createLavaHazardMaterial());
   readonly flame = this.ink(-6, createLavaHazardMaterial({ boilSpeed: 2.6, heatIntensity: 1.4, opacity: 0.94 }));
@@ -140,7 +147,7 @@ class Inks {
   readonly cage = this.ink(-4, flat(0.46));
   readonly etch = this.ink(-3, flat(0.55));
   readonly trim = this.ink(-2, flat());
-  readonly gold = this.ink(-1, createKintsugiSeamMaterial({ intensity: 1.35 }));
+  readonly gold = this.ink(-1, createKintsugiSeamMaterial({ intensity: 0.57 }));
   readonly metal = this.ink(2, flat(), this.disc);
   readonly bezel = this.ink(3, flat(), this.ring);
   readonly spoke = this.ink(4, flat());
@@ -153,23 +160,73 @@ class Inks {
   readonly halo = this.ink(19, flat(), this.ring);
   readonly rays: Record<BeamKind, Brush> = {
     sun: this.ink(20, createSolarBeamMaterial({ intensity: 0.64, prismDispersion: 0, opacity: 0.78 })),
-    focus: this.ink(20, createSolarBeamMaterial({ intensity: 0.92, prismDispersion: 0.45 })),
-    gold: this.ink(20, createSolarBeamMaterial({ intensity: 1.32, prismDispersion: 1.2 })),
+    focus: this.ink(20, createSolarBeamMaterial({ intensity: 0.58, prismDispersion: 0.45 })),
+    gold: this.ink(20, createSolarBeamMaterial({ intensity: 0.68, prismDispersion: 1.2 })),
     ruby: this.ink(20, createSolarBeamMaterial({
       goldColor: C.rubyLava, coreColor: beamColors.ruby, prismDispersion: 0, intensity: 1.48,
     })),
   };
-  readonly shade = this.ink(25, flat(0.085));
+  readonly shade = this.ink(18, new THREE.ShaderMaterial({
+    vertexShader: /* glsl */ `
+      varying vec2 vOffset;
+      varying vec2 vHalfSize;
+      void main() {
+        vHalfSize = 0.5 * vec2(length(instanceMatrix[0].xy), length(instanceMatrix[1].xy)) * ${CELL.toFixed(1)};
+        vOffset = (2.0 * uv - 1.0) * vHalfSize;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      varying vec2 vOffset;
+      varying vec2 vHalfSize;
+      void main() {
+        vec2 q = abs(vOffset) - vHalfSize + 15.0;
+        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+        gl_FragColor = vec4(0.001, 0.002, 0.009, 0.74 * (1.0 - smoothstep(-9.0, 15.0, d)));
+        #include <colorspace_fragment>
+      }`,
+  }));
   readonly veil = this.ink(26, flat(0.11));
   readonly outline = this.ink(27, flat());
   readonly edge = this.ink(28, flat());
   readonly facet = this.ink(29, flat());
   readonly glint = this.ink(30, flat());
+  readonly crystalRim = this.ink(28, new THREE.MeshPhysicalMaterial({
+    color: 0x85daff, emissive: 0x499acc, emissiveIntensity: 0.44, opacity: 0.94,
+    roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.08, ior: 1.62,
+  }), this.rail);
+
+  constructor(textures: VitreumTexturePack) {
+    const relief = (material: THREE.MeshStandardMaterial, columns = 2): Brush => {
+      // The masonry atlases contain two columns and four courses. Sample the
+      // ice in square patches so its fracture patterns span neighboring cells.
+      material.defines = { ...material.defines, TILE_COLUMNS: columns };
+      material.onBeforeCompile = shader => {
+        shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', /* glsl */ `
+          #include <uv_vertex>
+          vec2 tile = floor(instanceMatrix[3].xy / ${CELL.toFixed(1)});
+          vec2 face = position.xy / ${CELL.toFixed(1)} + 0.5;
+          vMapUv = vNormalMapUv = vRoughnessMapUv = (tile + face) / vec2(TILE_COLUMNS, 4.);
+        `);
+      };
+      this.materials.add(material);
+      return { z: -6, geometry: this.masonry, material };
+    };
+    this.stone = relief(new THREE.MeshStandardMaterial({ ...textures.stone, roughness: 0.95 }));
+    this.obsidian = relief(new THREE.MeshStandardMaterial({
+      ...textures.obsidian, metalness: 0.28, normalScale: new THREE.Vector2(0.68, 0.68),
+    }));
+    this.frost = relief(new THREE.MeshPhysicalMaterial({
+      ...textures.ice, clearcoat: 1, clearcoatRoughness: 0.11, opacity: 0.90, ior: 1.31,
+      normalScale: new THREE.Vector2(0.75, 0.75), transparent: true, depthWrite: false,
+    }), 4);
+  }
 
   dispose() {
     this.plane.dispose();
     this.disc.dispose();
     this.ring.dispose();
+    this.masonry.dispose();
+    this.rail.dispose();
     this.backdrop.dispose();
     for (const mat of this.materials) mat.dispose();
   }
@@ -212,6 +269,32 @@ class Props {
   }
 }
 
+class CathedralLights extends THREE.Group {
+  // One world unit is a pixel. Intensities compensate for inverse-square falloff.
+  readonly chaliceLight = new THREE.PointLight(WHITE, 0, 172);
+  readonly bossLight = new THREE.PointLight(WHITE, 0, 325);
+  readonly actionLight = new THREE.PointLight(0xffae43, 0, 190);
+  readonly shardLight = new THREE.PointLight(0xffb440, 0, 220);
+
+  constructor() {
+    super();
+    const key = new THREE.DirectionalLight(0xffe8b8, 2.3);
+    key.position.set(320, 780, 420);
+    key.target.position.set(center.x, center.y, 0);
+    const rim = new THREE.DirectionalLight(0x66b2ff, 1.15);
+    rim.position.set(-280, -180, 260);
+    rim.target.position.set(-560, 0, 0);
+    this.add(key, key.target, rim, rim.target, new THREE.HemisphereLight(0xf6e2b8, 0x191d2a, 0.85),
+      this.chaliceLight, this.bossLight, this.actionLight, this.shardLight);
+  }
+
+  begin() {
+    // Keep the light count stable so pickups and impacts never recompile shaders.
+    this.chaliceLight.intensity = this.bossLight.intensity = 0;
+    this.actionLight.intensity = this.shardLight.intensity = 0;
+  }
+}
+
 // One contiguous optical surface per rectangular pane, even after a partial cut.
 function paneAt(grid: GridState, cols: number, start: number, taken: Uint8Array): PxRect {
   const cx = start % cols, cy = Math.floor(start / cols), mat = grid.mat[start];
@@ -230,8 +313,10 @@ export class SceneRenderer {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.OrthographicCamera(0, W, H, 0, 0.1, 1800);
   private readonly post: PostProcessPipeline;
-  private readonly ink = new Inks();
-  private readonly sky = new THREE.Mesh(this.ink.plane, this.ink.backdrop);
+  private readonly textures: VitreumTexturePack;
+  private readonly lights = new CathedralLights();
+  private readonly ink: Inks;
+  private readonly sky: THREE.Mesh<THREE.PlaneGeometry, Inks['backdrop']>;
   private readonly props = new Props();
   private readonly world = new Layer();
   private readonly pivot = new THREE.Group();
@@ -257,6 +342,9 @@ export class SceneRenderer {
 
   constructor(canvas: HTMLCanvasElement, options: PostProcessOptions = {}) {
     this.gl = new THREE.WebGLRenderer({ canvas, preserveDrawingBuffer: true, alpha: false, antialias: false });
+    this.textures = createVitreumTextures(this.gl);
+    this.ink = new Inks(this.textures);
+    this.sky = new THREE.Mesh(this.ink.plane, this.ink.backdrop);
     this.oldCursor = canvas.style.cursor;
     canvas.style.cursor = 'none';
     this.camera.position.z = 900;
@@ -274,7 +362,7 @@ export class SceneRenderer {
     this.overlay.renderOrder = 200;
     this.overlay.position.z = 400;
     this.vfx.position.z = 21;
-    this.scene.add(this.sky, this.world, this.pivot, this.overlay, this.vfx);
+    this.scene.add(this.sky, this.world, this.pivot, this.overlay, this.vfx, this.lights);
     this.post = new PostProcessPipeline(this.gl, this.scene, this.camera, W, H, options);
     this.setReducedMotion(this.post.isReducedMotion());
     this.setVisualPhase(options.initialPhase ?? 'final');
@@ -297,6 +385,9 @@ export class SceneRenderer {
     const config = setPalettePhase(phase);
     this.phase = phase;
     this.rich = phase === 'shaders' || phase === 'final';
+    this.scene.environment = this.rich ? this.textures.envMap : null;
+    this.scene.environmentIntensity = this.rich ? 1.15 : 0;
+    this.lights.visible = this.rich;
     this.sky.visible = this.rich;
     this.sky.material.uniforms.uGodRayIntensity.value = config.godRaysIntensity * 0.68;
     this.gl.setClearColor(config.clearColorHex);
@@ -336,6 +427,7 @@ export class SceneRenderer {
     syncVitreumMaterials(this.ink.materials, frame);
     syncVitreumMaterials([this.sky.material], frame);
     this.props.begin();
+    this.lights.begin();
     this.world.begin();
     this.carried.begin();
     this.overlay.begin();
@@ -418,6 +510,12 @@ export class SceneRenderer {
         l.frame(k.trim, r, 2, this.phase === 'greybox' ? C.greyboxWire : C.kintsugiGold);
       } else {
         const age = (state.tick - seam.frame) * FIXED_DT;
+        const light = this.lights.shardLight;
+        const heat = 8500 * Math.exp(-age * 5);
+        if (age < 1 && heat > light.intensity) {
+          toWorld(r.x + r.w / 2, r.y + r.h / 2, 62, light.position);
+          light.intensity = heat;
+        }
         const pulse = Math.max(0, Math.cos((age + seam.id) * Math.PI / 3)) ** 48;
         l.frame(k.trim, r, 5, C.urushiBronze);
         l.frame(k.gold, r, 5, WHITE, 1 + 0.45 * pulse + Math.exp(-age * 5));
@@ -465,8 +563,9 @@ export class SceneRenderer {
         l.stamp(k.block, x, y, CELL - 1, CELL - 1, (grey ? draft : blocks)[m]);
         continue;
       }
-      const brush = m === Mat.Flame ? k.flame : m === Mat.Lava ? k.lava : m === Mat.Ice ? k.frost : k.stone;
-      const color = m === Mat.Ivory ? 0xd6c5a1 : brush === k.stone ? blocks[m] : WHITE;
+      const brush = m === Mat.Flame ? k.flame : m === Mat.Lava ? k.lava : m === Mat.Ice ? k.frost
+        : m === Mat.Obsidian ? k.obsidian : m === Mat.Emerald ? k.emerald : k.stone;
+      const color = m === Mat.Emerald || m === Mat.Basalt ? blocks[m] : WHITE;
       const vitality = g.hp[i] / (m === Mat.Ice ? 30 : m === Mat.Flame ? 4 : 8);
       l.stamp(brush, x, y, CELL, CELL, color, g.grain[i] * QUARTER, g.hp[i] ? 0.55 + 0.45 * vitality : 1);
       for (const d of [-1, 1]) {
@@ -494,7 +593,7 @@ export class SceneRenderer {
       const d = 2 * FLUID_RADIUS;
       if (this.rich) {
         const stretch = Math.min(6, Math.hypot(p.vx, p.vy) * 0.012);
-        l.stamp(k.water, x, y, d + 2 + stretch, d + 1, WHITE, Math.atan2(p.vy, p.vx), slow ? 0.8 : 1.12);
+        l.stamp(k.water, x, y, d + 2 + stretch, d + 1, WHITE, Math.atan2(p.vy, p.vx), slow ? 0.5 : 0.69);
         if (p.id % 3 === 0) l.stamp(k.dot, x - 1.7, y - 2, 2, 1.5, C.cobaltFoam);
       } else l.stamp(k.dot, x, y, d, d, this.phase === 'greybox' ? C.greyboxWater : C.cobaltShimmer);
     }
@@ -515,6 +614,14 @@ export class SceneRenderer {
       u.uProgress.value = progress;
       u.uFrozen.value = Number(frozen);
       u.uIntensity.value = e.perfect ? 1.35 : e.flat ? 0.72 : 1;
+      const light = this.lights.actionLight;
+      const heat = 14500 * (1 - progress) * u.uIntensity.value;
+      if (this.rich && heat > light.intensity) {
+        // Captured fireballs inherit the shard's spring translation and rotation.
+        mesh.getWorldPosition(light.position);
+        light.position.z += 42;
+        light.intensity = heat;
+      }
     }
     return amber;
   }
@@ -529,7 +636,17 @@ export class SceneRenderer {
         const water = e.need === 'water' && e.bowl.y === y;
         const cup = this.props.take(l, x, water ? y + 28 : y, key + e.need,
           () => createChaliceMesh({ width, height: water ? 68 : height, mode: e.need }));
-        cup.setFill(e.fill / e.target);
+        const fill = THREE.MathUtils.clamp(e.fill / e.target, 0, 1);
+        cup.setFill(fill);
+        const light = this.lights.chaliceLight;
+        const glow = 1050 + 8200 * fill;
+        if (this.rich && glow > light.intensity) {
+          cup.getWorldPosition(light.position);
+          light.position.y += 22 * fill;
+          light.position.z += 55;
+          light.color.setHex(e.need === 'water' ? 0x428eff : 0xffca56);
+          light.intensity = glow;
+        }
         prop = cup;
         break;
       }
@@ -596,7 +713,15 @@ export class SceneRenderer {
     const staff = s.entities.find(e => e.kind === 'bossScepter');
     const boss = this.props.take(this.world, BOSS_LEVEL6_ANCHOR.x, BOSS_LEVEL6_ANCHOR.y, 'boss', createBossMesh);
     boss.setBossVisualState(phase, target?.hp ?? 0, shield?.hp ?? 0, this.flash, crack, this.time);
-    if (this.rich) this.regalia(phase);
+    if (this.rich) {
+      this.regalia(phase);
+      const light = this.lights.bossLight;
+      (phase === 3 ? boss.parts.crown : boss.parts.heart).getWorldPosition(light.position);
+      light.position.y += phase === 1 ? 90 : 18;
+      light.position.z += 108;
+      light.color.setHex(phase === 1 ? 0xff2146 : phase === 2 ? 0xffd16a : 0xff941c);
+      light.intensity = (phase === 3 ? 35500 : 27500) * (1 + 0.6 * this.flash + 0.2 * telegraph);
+    }
     const ruby = this.phase === 'greybox' ? C.greyboxWire : C.rubyEmber;
     if (phase === 1 && shield && 'weak' in shield && shield.weak) this.world.frame(this.ink.signal, shield.weak, 3, ruby);
     if (staff && telegraph) {
@@ -628,7 +753,15 @@ export class SceneRenderer {
   }
 
   private beams(s: Frame) {
-    for (const { kind, a, b, intensity } of s.beams) {
+    for (const { kind, a, b, intensity, end } of s.beams) {
+      if (this.rich && (kind === 'gold' || kind === 'focus') && (end === 'cell' || end === 'entity')) {
+        const light = this.lights.actionLight;
+        const heat = (kind === 'gold' ? 7200 : 3800) * intensity;
+        if (heat > light.intensity) {
+          toWorld(b.x, b.y, 55, light.position);
+          light.intensity = heat;
+        }
+      }
       const dx = b.x - a.x, dy = b.y - a.y, angle = Math.atan2(dy, dx);
       const length = Math.hypot(dx, dy), w = beamWidth[kind], grey = this.phase === 'greybox';
       const color = grey ? C.greyboxWire : beamColors[kind];
@@ -662,13 +795,19 @@ export class SceneRenderer {
     this.carried.position.set(-w / 2, height / 2 - H, 0);
     if (this.rich) {
       const dx = 8 + THREE.MathUtils.clamp((p.x - cursor.x) * 0.15, -5, 5);
-      for (let i = 0; i < 6; i++) this.world.stamp(this.ink.shade, p.x + dx, p.y + 12, w + i * 4, height + i * 4, 0x03050d, -a);
+      this.world.stamp(this.ink.shade, p.x + dx, p.y + 12, w + 30, height + 30, WHITE, -a);
+      const light = this.lights.shardLight;
+      toWorld(p.x, p.y, 95, light.position);
+      light.intensity = 7900;
       this.carried.stamp(this.ink.shard, w / 2, height / 2, w, height);
     } else this.carried.stamp(this.ink.parchment, w / 2, height / 2, w, height, C.greyboxSolid);
     this.contents(this.carried, h, h.cw, 0);
     const r = { x: 0, y: 0, w, h: height };
-    this.carried.frame(this.ink.outline, r, 3, C.leadCameFrame);
-    this.carried.frame(this.ink.edge, r, 1.5, C.crystalClear);
+    this.carried.frame(this.ink.outline, r, this.rich ? 8 : 3, C.leadCameFrame);
+    if (this.rich) {
+      this.carried.frame(this.ink.crystalRim, r, 6);
+      this.carried.frame(this.ink.glint, r, 1.2, C.crystalClear, 1.1);
+    } else this.carried.frame(this.ink.edge, r, 1.5, C.crystalClear);
   }
 
   private arrow(l: Layer, x: number, y: number, a: number, color: number, brush = this.ink.signal) {
@@ -728,6 +867,7 @@ export class SceneRenderer {
     for (const blast of this.fireballs) blast.material.dispose();
     for (const layer of [this.world, this.carried, this.overlay]) layer.dispose();
     this.ink.dispose();
+    this.textures.dispose();
     this.scene.clear();
     this.gl.dispose();
   }
