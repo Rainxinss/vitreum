@@ -17,6 +17,8 @@
 ## İngilizce açıklama ve bölümler
 
 ```text
+▶ PLAY VITREUM FREE IN YOUR BROWSER: https://rainxinss.github.io/vitreum/
+
 I cut a waterfall out of a stained glass window, turned it 90 degrees and put out a fire. That’s the first puzzle in VITREUM. By the sixth level, you’re carrying a frozen fireball across a cathedral.
 
 I split the build between three AI models. Claude Fable 5.2 designed the six levels and tuned how each cut feels. GPT-6.3 Astra built the 60 Hz physics engine and synthesized the game sounds live with Tone.js. Gemini 4 Carbon wrote the GLSL shaders for Venetian glass and the gold seams that hold it together.
@@ -41,6 +43,8 @@ English audio and Turkish dub. English and Turkish subtitles available.
 ## Türkçe açıklama ve bölümler
 
 ```text
+▶ VITREUM'U TARAYICIDA ÜCRETSİZ OYNA: https://rainxinss.github.io/vitreum/
+
 Vitraydan bir şelale kesip 90 derece çevirdim. Su yana akınca yangın söndü. VITREUM’un ilk bulmacası böyle çözülüyor. Altıncı bölümdeyse katedralin içinde donmuş bir alev topu taşıyorsun.
 
 Oyunu yaparken işi üç yapay zekâya böldüm. Claude Fable 5.2 altı bölümü tasarladı ve camı keserken ne hissedeceğimize odaklandı. GPT-6.3 Astra 60 Hz fizik motorunu yazdı, oyundaki sesleri Tone.js ile anlık üretti. Gemini 4 Carbon da Venedik vitrayına ve parçaları bir arada tutan altın dikişlere ışık veren GLSL kodunu yazdı.
@@ -71,8 +75,10 @@ VITREUM, game devlog, indie game dev, AI game development, stained glass puzzle 
 ## Sabitlenecek ilk yorum
 
 ```text
+▶ Play VITREUM free right here (desktop & mobile): https://rainxinss.github.io/vitreum/
 You get one extra pane of amber glass in the final fight at 2:43. What would you freeze in it, and where would you put it?
 
+▶ VITREUM'u buradan ücretsiz oynayabilirsin: https://rainxinss.github.io/vitreum/
 2:43’teki finalde elinde fazladan bir parça kehribar cam olsaydı içinde neyi dondururdun? Sonra o parçayı nereye koyardın?
 ```
 
