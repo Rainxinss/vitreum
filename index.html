@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#0B0F17">
+    <meta name="description" content="VITREUM — Slice a living stained-glass world with a diamond cutter, rotate reality 90°, weld with molten Kintsugi gold, focus solar prisms, and trap explosions in 0.08x Amber glass. Built from scratch by 3 AIs.">
+    <meta property="og:title" content="VITREUM · Cut Reality Like Stained Glass">
+    <meta property="og:description" content="Slice a living stained-glass world, rotate gravity & waterfalls 90°, trap mid-blast explosions in Amber glass, and face the 3-Phase Cathedral Guardian. Play free in your browser!">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://rainxinss.github.io/vitreum/">
+    <meta property="og:image" content="https://rainxinss.github.io/vitreum/og-image.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="VITREUM · Cut Reality Like Stained Glass">
+    <meta name="twitter:description" content="Play VITREUM free in your browser — built from scratch by Claude Fable 5.2, GPT-6.3 Astra & Gemini 4 Carbon.">
+    <meta name="twitter:image" content="https://rainxinss.github.io/vitreum/og-image.png">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230B0F17'/%3E%3Cpolygon points='32,6 58,32 32,58 6,32' fill='%231E5FA8' stroke='%23D4AF37' stroke-width='3'/%3E%3Cpolygon points='32,16 48,32 32,48 16,32' fill='%23D4AF37'/%3E%3C/svg%3E">
+    <title>VITREUM · Cut Reality Like Stained Glass</title>
+    <script type="module" crossorigin src="./assets/index-B1ox53kq.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CIvnYvdO.css">
+  </head>
+  <body>
+    <main>
+      <canvas id="app" width="1920" height="1080" aria-label="VITREUM" aria-describedby="level-hint control-strip"></canvas>
+    </main>
+
+    <svg class="definitions" aria-hidden="true" width="0" height="0" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="brass" x2=".8" y2="1">
+          <stop stop-color="#9b7035"/><stop offset=".36" stop-color="#ffe4a2"/>
+          <stop offset=".65" stop-color="#d4af37"/><stop offset="1" stop-color="#90622b"/>
+        </linearGradient>
+        <linearGradient id="pane" x2=".2" y2="1">
+          <stop stop-color="#a1c7b8"/><stop offset=".45" stop-color="#367371"/><stop offset="1" stop-color="#122930"/>
+        </linearGradient>
+        <path id="petal" d="M0 -11Q-19 -32 0 -55Q19 -32 0 -11ZM0 -12V-54M-8 -34L0 -41L8 -34" fill="url(#pane)"/>
+        <g id="petal-pair">
+          <use href="#petal"/><use href="#petal" transform="rotate(180)"/>
+          <path d="M0 -55Q7 -70 15 -57L0 -43Z" transform="rotate(15)" fill="#9c5724"/>
+          <path d="M0 -55Q7 -70 15 -57L0 -43Z" transform="rotate(195)" fill="#9c5724"/>
+        </g>
+        <g id="filigree" fill="none">
+          <path d="M62 3C104 -58 130 14 215 -9C137 24 111 -32 90 -8C69 16 120 22 116 0C113 -14 95 -4 105 3"/>
+          <path d="M64 11C104 42 127 -1 173 9Q147 6 127 21T86 26M65 -15Q87 -46 128 -27T177 -20"/>
+          <path d="M76 -22Q88 -48 119 -36Q94 -37 76 -22ZM125 18Q144 10 159 21Q141 28 125 18Z" fill="#b78a42"/>
+          <path d="M57 0H230L237 -4L244 0L237 4L230 0" stroke-width=".7"/>
+        </g>
+        <symbol id="rose" viewBox="-250 -75 500 150">
+          <g stroke="url(#brass)" stroke-width="1.4">
+            <use href="#filigree"/><use href="#filigree" transform="scale(-1 1)"/>
+            <circle r="64" fill="#0B0F17"/><circle r="59" fill="none" stroke-width=".7"/>
+            <g stroke="#c9a465" stroke-width="1">
+              <use href="#petal-pair"/><use href="#petal-pair" transform="rotate(30)"/>
+              <use href="#petal-pair" transform="rotate(60)"/><use href="#petal-pair" transform="rotate(90)"/>
+              <use href="#petal-pair" transform="rotate(120)"/><use href="#petal-pair" transform="rotate(150)"/>
+            </g>
+            <circle r="16" fill="#16212a"/><path d="M0 -14L10 0L0 14L-10 0Z" fill="url(#brass)"/>
+            <path d="M42 -47L23 -23L28 -21L14 -10L17 -5L7 0M-8 6L-28 16L-27 24L-50 39M-28 16L-47 13" stroke="#ffe3a3" stroke-width="2" fill="none"/>
+          </g>
+        </symbol>
+        <symbol id="corner" viewBox="0 0 124 124">
+          <g fill="none" stroke="currentColor">
+            <path d="M1 124V25Q1 1 25 1H124M10 94V45Q10 10 45 10H94"/>
+            <path d="M1 74Q26 57 34 31T72 1M1 19C22 19 22 46 11 46S6 29 10 39M19 1C19 22 46 22 46 11S29 6 39 10"/>
+            <path d="M7 7Q32 8 30 30Q8 32 7 7Z" fill="#1c3f43"/><path d="M7 7L30 30"/>
+          </g>
+        </symbol>
+        <symbol id="goal-icon" viewBox="0 0 24 24">
+          <path d="M12 2L21 12L12 22L3 12ZM12 7L16 12L12 17L8 12Z"/>
+        </symbol>
+        <symbol id="cut-icon" viewBox="0 0 24 24">
+          <path d="M4 4H20V20H4ZM16 1L10 10L14 12L8 23M10 10L4 9M14 12L20 15"/>
+        </symbol>
+        <symbol id="undo-icon" viewBox="0 0 24 24"><path d="M9 4L3 10L9 16M4 10H14Q21 10 21 16V20"/></symbol>
+        <symbol id="reset-icon" viewBox="0 0 24 24"><path d="M4 10A8.5 8.5 0 1 1 5 17M4 3V10H11"/></symbol>
+        <symbol id="sound-icon" viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3ZM16 8Q20 12 16 16M19 5Q26 12 19 19"/></symbol>
+        <symbol id="muted-icon" viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3ZM16 9L22 15M22 9L16 15"/></symbol>
+        <symbol id="levels-icon" viewBox="0 0 24 24"><path d="M3 20V8L7 4L11 8V20ZM13 20V8L17 4L21 8V20ZM3 13H21"/></symbol>
+        <symbol id="pause-icon" viewBox="0 0 24 24"><path d="M8 4V20M16 4V20" stroke-width="3"/></symbol>
+        <symbol id="star-icon" viewBox="0 0 40 40">
+          <path d="M20 1L25 14L39 15L28 24L32 38L20 30L8 38L12 24L1 15L15 14Z"/>
+          <path d="M20 1L18 16L23 20L17 25L20 30M23 20L39 15M18 16L12 24" stroke="#493415" fill="none"/>
+        </symbol>
+      </defs>
+    </svg>
+
+    <div id="hud" class="hud" data-hud hidden>
+      <header class="hud-top">
+        <section class="hud-left plaque">
+          <span id="level-number" class="seal">I</span>
+          <div class="level-copy">
+            <h2 id="level-name" data-i18n="level1">The First Cut</h2>
+            <p><svg aria-hidden="true"><use href="#goal-icon"/></svg><span id="level-hint" data-i18n="hint1">Cut a path for the water.</span></p>
+          </div>
+          <button id="lang-btn" class="lang" data-action="language" data-label="switchLanguage">
+            <span lang="en">EN</span>/<span lang="tr">TR</span>
+          </button>
+        </section>
+        <nav class="hud-right plaque" data-label="controls">
+          <div class="counter" role="status">
+            <svg aria-hidden="true"><use href="#cut-icon"/></svg>
+            <span data-i18n="cuts">Cuts</span><strong id="cut-count">0</strong>
+          </div>
+          <button id="undo-btn" data-action="undo" data-label="undo" aria-keyshortcuts="Z">
+            <svg aria-hidden="true"><use href="#undo-icon"/></svg><kbd>Z</kbd>
+          </button>
+          <button id="reset-btn" data-action="reset" data-label="reset" aria-keyshortcuts="R">
+            <svg aria-hidden="true"><use href="#reset-icon"/></svg><kbd>R</kbd>
+          </button>
+          <button id="mute-btn" data-action="mute" data-label="mute" aria-keyshortcuts="M" aria-pressed="false">
+            <svg aria-hidden="true"><use href="#sound-icon"/><use href="#muted-icon"/></svg><kbd>M</kbd>
+          </button>
+          <button id="levels-btn" data-action="levels" data-label="levels" aria-haspopup="dialog">
+            <svg aria-hidden="true"><use href="#levels-icon"/></svg><span data-i18n="levels">Levels</span>
+          </button>
+          <button id="pause-btn" data-action="pause" data-label="pause" aria-keyshortcuts="Escape">
+            <svg aria-hidden="true"><use href="#pause-icon"/></svg>
+          </button>
+        </nav>
+      </header>
+      <footer id="control-strip" class="plaque" data-state="idle" aria-live="polite">
+        <span data-i18n="controlsIdle">Drag across the glass to cut</span>
+        <span data-i18n="controlsCutting">Release to lift the cut glass</span>
+        <span data-i18n="controlsHolding">Rotate the shard and fit it into place</span>
+      </footer>
+    </div>
+
+    <section id="title-screen" class="overlay" data-hud aria-labelledby="game-title">
+      <div class="frame" aria-hidden="true">
+        <svg><use href="#corner"/></svg><svg><use href="#corner"/></svg>
+        <svg><use href="#corner"/></svg><svg><use href="#corner"/></svg>
+      </div>
+      <div class="title-content">
+        <svg class="rose" aria-hidden="true"><use href="#rose"/></svg>
+        <h1 id="game-title">VITREUM</h1>
+        <p class="subtitle" data-i18n="subtitle">Cut Reality Like Stained Glass</p>
+        <nav class="menu">
+          <button id="play-btn" class="primary" data-action="play" data-i18n="play">Play</button>
+          <button id="level-select-btn" data-action="levels" aria-haspopup="dialog" data-i18n="levelSelect">Level Select</button>
+          <div class="title-tools">
+            <button data-action="settings" data-i18n="settings" aria-haspopup="dialog">Settings</button>
+            <button id="title-lang-btn" class="lang" data-action="language" data-label="switchLanguage">
+              <span lang="en">EN</span>/<span lang="tr">TR</span>
+            </button>
+          </div>
+        </nav>
+      </div>
+    </section>
+
+    <dialog id="level-select" class="panel" data-hud aria-labelledby="level-select-title">
+      <h2 id="level-select-title" data-i18n="levelSelect">Level Select</h2>
+      <div id="level-list">
+        <button data-level="1"><b>01</b><span data-i18n="level1"></span></button>
+        <button data-level="2"><b>02</b><span data-i18n="level2"></span></button>
+        <button data-level="3"><b>03</b><span data-i18n="level3"></span></button>
+        <button data-level="4"><b>04</b><span data-i18n="level4"></span></button>
+        <button data-level="5"><b>05</b><span data-i18n="level5"></span></button>
+        <button data-level="6"><b>06</b><span data-i18n="level6"></span></button>
+        <button data-level="7"><b>07</b><span data-i18n="level7"></span><small data-i18n="sandbox"></small></button>
+      </div>
+      <button class="back" data-action="close" data-i18n="back">Back</button>
+    </dialog>
+
+    <dialog id="pause-menu" class="panel" data-hud aria-labelledby="pause-title">
+      <h2 id="pause-title" data-i18n="paused">Paused</h2>
+      <div class="menu">
+        <button id="resume-btn" class="primary" data-action="resume" data-i18n="resume">Resume</button>
+        <button data-action="reset" data-i18n="restart">Restart level</button>
+        <button data-action="settings" data-i18n="settings" aria-haspopup="dialog">Settings</button>
+        <button data-action="menu" data-i18n="mainMenu">Main menu</button>
+      </div>
+    </dialog>
+
+    <dialog id="victory-card" class="panel" data-hud aria-labelledby="victory-title">
+      <h2 id="victory-title" data-i18n="victory">Level complete</h2>
+      <div id="stars" data-stars="0" role="img" data-label="stars">
+        <svg><use href="#star-icon"/></svg><svg><use href="#star-icon"/></svg><svg><use href="#star-icon"/></svg>
+      </div>
+      <p class="score"><span data-i18n="cuts">Cuts</span> <strong id="victory-cuts">0</strong></p>
+      <div class="menu">
+        <button id="next-btn" class="primary" data-action="next" data-i18n="nextLevel">Next Level</button>
+        <button data-action="reset" data-i18n="replay">Play again</button>
+        <button data-action="levels" data-i18n="levelSelect" aria-haspopup="dialog">Level Select</button>
+      </div>
+    </dialog>
+
+    <dialog id="settings" class="panel" data-hud aria-labelledby="settings-title">
+      <h2 id="settings-title" data-i18n="settings">Settings</h2>
+      <fieldset>
+        <legend data-i18n="audio">Audio</legend>
+        <label><span data-i18n="masterVolume"></span><input id="master-volume" type="range" min="0" max="100" value="85"><output for="master-volume"></output></label>
+        <label><span data-i18n="musicVolume"></span><input id="music-volume" type="range" min="0" max="100" value="72"><output for="music-volume"></output></label>
+        <label><span data-i18n="sfxVolume"></span><input id="sfx-volume" type="range" min="0" max="100" value="90"><output for="sfx-volume"></output></label>
+      </fieldset>
+      <fieldset>
+        <legend data-i18n="accessibility">Accessibility</legend>
+        <label><span data-i18n="screenShake"></span><input id="screen-shake" type="range" min="0" max="100" value="100"><output for="screen-shake"></output></label>
+        <label><span data-i18n="reducedMotion"></span><input id="reduced-motion" type="checkbox"></label>
+      </fieldset>
+      <button class="back" data-action="close" data-i18n="back">Back</button>
+    </dialog>
+  </body>
+</html>
